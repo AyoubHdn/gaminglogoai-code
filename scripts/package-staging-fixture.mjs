@@ -6,6 +6,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 const metadataFiles=new Set(['content-manifest.json','build-provenance.json','runtime-smoke-report.json']);
+const fixtureBranches=new Set(['staging/gaminglogoai-auth-entrypoint-bea0','staging/gaminglogoai-executor-integration-89a']);
 /** @param {string} file @returns {Promise<string>} */
 export async function digest(file){
   const hash=createHash('sha256');
@@ -77,12 +78,12 @@ export async function packageStagingFixture(options){
 /** @param {{sourceSha:string,runId:string,runAttempt:string,workflowRef:string}} options */
 function assertMetadata(options){
   if(!/^[a-f0-9]{40}$/.test(options.sourceSha)||!/^\d+$/.test(options.runId)||!/^\d+$/.test(options.runAttempt)||
-      options.workflowRef!=='AyoubHdn/gaminglogoai-code/.github/workflows/gaminglogoai-auth-entrypoint-bea0.yml@refs/heads/staging/gaminglogoai-auth-entrypoint-bea0')throw new Error('Invalid pinned fixture provenance');
+    ![...fixtureBranches].some(branch=>options.workflowRef===`AyoubHdn/gaminglogoai-code/.github/workflows/gaminglogoai-auth-entrypoint-bea0.yml@refs/heads/${branch}`))throw new Error('Invalid pinned fixture provenance');
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){
   try{
-    if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_REPOSITORY!=='AyoubHdn/gaminglogoai-code'||process.env.GITHUB_REF_NAME!=='staging/gaminglogoai-auth-entrypoint-bea0')throw new Error('Only the dedicated staging CI branch may publish this fixture');
+    if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_REPOSITORY!=='AyoubHdn/gaminglogoai-code'||!fixtureBranches.has(process.env.GITHUB_REF_NAME??''))throw new Error('Only the dedicated staging CI branch may publish this fixture');
     for(const [name,value] of Object.entries({NEXT_PUBLIC_STRIPE_KEY:'pk_test_ci',NEXT_PUBLIC_AWS_REGION_GAMING:'us-east-1',NEXT_PUBLIC_S3_BUCKET_NAME_GAMING:'gaminglogoai-ci'}))if(process.env[name]!==value)throw new Error('Expected dummy public inputs only');
     const sourceSha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
     if(sourceSha!==process.env.GITHUB_SHA)throw new Error('Checkout provenance mismatch');

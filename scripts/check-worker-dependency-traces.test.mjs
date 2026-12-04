@@ -56,7 +56,7 @@ test('a traced entrypoint with a missing transitive implementation is rejected',
   try {
     const trace = path.join(f.root, '.next/server/pages/api/auth/[...nextauth].js.nft.json');
     const value = /** @type {{version:number, files:string[]}} */ (JSON.parse(await readFile(trace,'utf8')));
-    value.files = value.files.filter(file => !file.endsWith('runtime/hkdf.js'));
+    value.files = value.files.filter(file => !/[\\/]runtime[\\/]hkdf\.js$/.test(file));
     await writeFile(trace,JSON.stringify(value));
     await assert.rejects(checkWorkerDependencyTraces(f.root), /runtime[/\\]hkdf.js/);
   } finally { await f.cleanup(); }

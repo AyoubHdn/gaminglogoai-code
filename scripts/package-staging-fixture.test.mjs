@@ -13,6 +13,7 @@ test('fixture manifest preserves build identity and never claims deployment read
     for(const name of ['.open-next/worker.js','.open-next/assets/a.css','.open-next/server-functions/handler.mjs','package-lock.json','wrangler.jsonc','open-next.config.ts','.github/workflows/gaminglogoai-auth-entrypoint-bea0.yml'])await writeFile(path.join(root,name),'fixture');
     await writeFile(path.join(root,'package.json'),JSON.stringify({dependencies:{next:'14.2.15'},devDependencies:{'@opennextjs/cloudflare':'1.14.0',wrangler:'4.148.0'}}));
     const first=await packageStagingFixture(options);assert.equal(first.deployable,false);assert.equal(first.runtimeSmokeResult,'NOT_COMPLETED');
+    const candidate=await packageStagingFixture({...options,workflowRef:'AyoubHdn/gaminglogoai-code/.github/workflows/gaminglogoai-auth-entrypoint-bea0.yml@refs/heads/staging/gaminglogoai-executor-integration-89a'});assert.equal(candidate.deployable,false);
     const provenance=JSON.parse(await readFile(path.join(root,'.open-next/build-provenance.json'),'utf8'));
     assert.equal(provenance.applicationSha,options.sourceSha);assert.equal(provenance.fixtureOnly,true);
     const second=await packageStagingFixture(options);assert.equal(second.workerSha256,first.workerSha256);assert.equal(second.buildFileCount,3);

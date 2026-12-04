@@ -28,6 +28,35 @@ type CreateContextOptions = {
   prisma: PrismaClient | null;
 };
 
+export type TRPCContextDependencies = {
+  getServerAuthSession: typeof getServerAuthSession;
+  createRequestGamingDbService: typeof createRequestGamingDbService;
+  loadPrisma: () => Promise<PrismaClient>;
+};
+
+/**
+ * The service-generation profile is a complete, server-owned Worker profile.
+ * It must not load Prisma even though CLOUDFLARE_READ_ONLY_MODE is false: the
+ * profile is allowed to reserve and complete generation through DB_SERVICE.
+ * Mixed or legacy profiles retain the Vercel Prisma path instead of silently
+ * pretending that a partial service configuration is supported.
+ */
+export function usesLegacyPrismaForTRPCContext(
+  runtime: Partial<
+    Record<"DB_AUTH_BACKEND" | "DB_READS_BACKEND" | "DB_GENERATION_BACKEND", string>
+  > = process.env as Partial<
+    Record<"DB_AUTH_BACKEND" | "DB_READS_BACKEND" | "DB_GENERATION_BACKEND", string>
+  >,
+): boolean {
+  return !(
+    runtime.DB_AUTH_BACKEND === "service" &&
+    runtime.DB_READS_BACKEND === "service" &&
+    runtime.DB_GENERATION_BACKEND === "service"
+  );
+}
+
+const loadPrisma = async () => (await import("~/server/db")).prisma;
+
 /**
  * This helper generates the "internals" for a tRPC context. If you need to use it, you can export
  * it from here.
@@ -47,7 +76,7 @@ const createInnerTRPCContext = (opts: CreateContextOptions) => {
       new Proxy({} as PrismaClient, {
         get() {
           throw new Error(
-            "Legacy Prisma access is unavailable in the Worker read-only profile",
+            "Legacy Prisma access is unavailable in the service-backed Worker profile",
           );
         },
       }),
@@ -61,16 +90,23 @@ const createInnerTRPCContext = (opts: CreateContextOptions) => {
  *
  * @see https://trpc.io/docs/context
  */
-export const createTRPCContext = async (opts: CreateNextContextOptions) => {
+export const createTRPCContext = async (
+  opts: CreateNextContextOptions,
+  dependencies: Partial<TRPCContextDependencies> = {},
+) => {
   const { req, res } = opts;
+  const getSession = dependencies.getServerAuthSession ?? getServerAuthSession;
+  const getDbService =
+    dependencies.createRequestGamingDbService ?? createRequestGamingDbService;
+  const shouldLoadPrisma = usesLegacyPrismaForTRPCContext();
 
   // Get the session from the server using the getServerSession wrapper function
   const [session, dbService, prisma] = await Promise.all([
-    getServerAuthSession({ req, res }),
-    createRequestGamingDbService(),
-    process.env.CLOUDFLARE_READ_ONLY_MODE === "true"
-      ? Promise.resolve(null)
-      : import("~/server/db").then((module) => module.prisma),
+    getSession({ req, res }),
+    getDbService(),
+    shouldLoadPrisma
+      ? (dependencies.loadPrisma ?? loadPrisma)()
+      : Promise.resolve(null),
   ]);
 
   return createInnerTRPCContext({

@@ -6,6 +6,7 @@ on:
       - staging/gaminglogoai-auth-entrypoint-bea0
       - staging/gaminglogoai-executor-prefix-4de
       - staging/gaminglogoai-replicate-a08
+      - staging/gaminglogoai-executor-integration-89a
       - experiment/gaminglogoai-post-body-c
       - experiment/gaminglogoai-post-body-c-generated-runtime
 
@@ -71,7 +72,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REF_NAME" = "staging/gaminglogoai-auth-entrypoint-bea0" || test "$GITHUB_REF_NAME" = "staging/gaminglogoai-executor-prefix-4de" || test "$GITHUB_REF_NAME" = "staging/gaminglogoai-replicate-a08" || test "$GITHUB_REF_NAME" = "experiment/gaminglogoai-post-body-c" || test "$GITHUB_REF_NAME" = "experiment/gaminglogoai-post-body-c-generated-runtime"
+          test "$GITHUB_REF_NAME" = "staging/gaminglogoai-auth-entrypoint-bea0" || test "$GITHUB_REF_NAME" = "staging/gaminglogoai-executor-prefix-4de" || test "$GITHUB_REF_NAME" = "staging/gaminglogoai-replicate-a08" || test "$GITHUB_REF_NAME" = "staging/gaminglogoai-executor-integration-89a" || test "$GITHUB_REF_NAME" = "experiment/gaminglogoai-post-body-c" || test "$GITHUB_REF_NAME" = "experiment/gaminglogoai-post-body-c-generated-runtime"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git status --porcelain)" = ""
 
@@ -127,6 +128,13 @@ jobs:
           src/server/__tests__/requestDbService.test.ts
           src/server/__tests__/authOptionsFactory.test.ts
           workers/db/src/auth.remote.integration.test.ts
+
+      - name: tRPC context profile tests
+        run: >-
+          node --experimental-strip-types
+          --experimental-loader ./scripts/resolve-src-alias-loader.mjs
+          --test --test-concurrency=1
+          src/server/__tests__/trpcContext.test.ts
 
       - name: Existing auth and DB PostgreSQL integration tests
         run: >-
@@ -409,6 +417,12 @@ jobs:
         id: root-dry-run
         run: npx wrangler@4.148.0 deploy --config wrangler.jsonc --dry-run --outdir .ci-runtime/bundle
 
+      - name: Validate executor staging configuration
+        run: node scripts/validate-executor-staging-config.mjs
+
+      - name: Executor staging root Wrangler dry-run
+        run: npx wrangler@4.148.0 deploy --config wrangler.gaminglogoai-executor-staging.jsonc --dry-run --outdir .ci-executor-staging-runtime/bundle
+
       - name: DB Worker Wrangler dry-run
         run: npx wrangler@4.148.0 deploy --config workers/db/wrangler.jsonc --dry-run
 
@@ -422,7 +436,7 @@ jobs:
         # Fixture publication is intentionally limited to the dedicated
         # staging branch. Experimental branches still run all validation, but
         # must not fail merely because publication is closed there.
-        if: always() && github.ref_name == 'staging/gaminglogoai-auth-entrypoint-bea0' && steps.opennext-build.outcome == 'success' && steps.root-dry-run.outcome == 'success'
+        if: always() && (github.ref_name == 'staging/gaminglogoai-auth-entrypoint-bea0' || github.ref_name == 'staging/gaminglogoai-executor-integration-89a') && steps.opennext-build.outcome == 'success' && steps.root-dry-run.outcome == 'success'
         run: node scripts/package-staging-fixture.mjs
 
       - name: Preserve fixture-only OpenNext artifact
