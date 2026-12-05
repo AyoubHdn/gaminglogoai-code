@@ -13,4 +13,3 @@ const handler = createGenerationImageHandler({
 export default function imageHandler(req: NextApiRequest, res: NextApiResponse) {
   return handler(req, res);
 }
-

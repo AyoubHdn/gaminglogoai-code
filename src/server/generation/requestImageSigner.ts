@@ -42,4 +42,3 @@ export async function createRequestGenerationImageSigner(
     process.env.GENERATION_EXECUTOR_HMAC_SECRET,
   );
 }
-

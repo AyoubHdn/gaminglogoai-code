@@ -12,4 +12,3 @@ export function stableGenerationImageUrl(baseUrl: string, imageId: string): stri
   const origin = new URL(baseUrl).origin;
   return `${origin}/api/generation-images/${id}`;
 }
-

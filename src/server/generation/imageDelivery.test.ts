@@ -12,4 +12,3 @@ void test("stable image URLs use the protected endpoint and preserve output iden
   assert.throws(() => parseGenerationImageId("A".repeat(64)), /INVALID/);
   assert.throws(() => stableGenerationImageUrl("not-a-url", id), /Invalid URL/);
 });
-

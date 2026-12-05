@@ -29,4 +29,3 @@ void test("AWS SDK presigner keeps the configured staging prefix and expiry boun
   assert.ok(result.expiresAt - Date.now() <= 121_000);
   await assert.rejects(() => signer.sign("../private"), /IMAGE_REQUEST_INVALID/);
 });
-

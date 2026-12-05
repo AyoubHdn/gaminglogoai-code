@@ -77,4 +77,3 @@ void test("malformed and unauthenticated image requests never reach DB or signer
   assert.deepEqual(anonymousOutput.state, { code: 401, value: { error: "Authentication required" } });
   assert.equal(dbCalls, 0);
 });
-
