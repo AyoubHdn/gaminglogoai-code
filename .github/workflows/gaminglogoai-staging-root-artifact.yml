@@ -1,0 +1,279 @@
+name: GamingLogoAI deployable staging root
+
+on:
+  push:
+    branches:
+      - staging/gaminglogoai-executor-integration-89a
+
+permissions:
+  contents: read
+
+env:
+  APPLICATION_SHA: 5b658bfef6919400254426077d520da5b3818481
+  EXPECTED_CONFIG_SHA256: 2CFFE1D7796B0B79199B98A7CC338BD3F0BF10E1735B757667DAB5DBAFD70B2F
+  STAGING_ORIGIN: https://gaminglogoai-cloudflare-staging.hdnstudio.workers.dev
+  NEXT_PUBLIC_STRIPE_KEY: ${{ secrets.STAGING_NEXT_PUBLIC_STRIPE_KEY }}
+  NEXT_PUBLIC_AWS_REGION_GAMING: ${{ secrets.STAGING_NEXT_PUBLIC_AWS_REGION_GAMING }}
+  NEXT_PUBLIC_S3_BUCKET_NAME_GAMING: ${{ secrets.STAGING_NEXT_PUBLIC_S3_BUCKET_NAME_GAMING }}
+
+jobs:
+  build:
+    if: github.ref_name == 'staging/gaminglogoai-executor-integration-89a'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: gaminglogoai_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_user -d gaminglogoai_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/gaminglogoai_ci
+      GAMING_DB_SERVICE_TEST_DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/gaminglogoai_ci
+      NODE_ENV: test
+      DB_AUTH_BACKEND: prisma
+      DB_READS_BACKEND: prisma
+      DB_GENERATION_BACKEND: prisma
+      GENERATION_EXECUTION_BACKEND: legacy
+      GENERATION_EXECUTION_SCOPE: gaminglogoai-staging
+      CLOUDFLARE_READ_ONLY_MODE: "false"
+      AUTH_EXTERNAL_SYNC_MODE: disabled
+      NEXTAUTH_SECRET: ci-nextauth-secret
+      NEXTAUTH_URL: https://gaminglogoai-cloudflare-staging.hdnstudio.workers.dev
+      HOST_NAME: https://gaminglogoai-cloudflare-staging.hdnstudio.workers.dev
+      GOOGLE_CLIENT_ID: ci-google-client
+      GOOGLE_CLIENT_SECRET: ci-google-secret
+      REPLICATE_API_TOKEN: ci-replicate-token
+      MOCK_REPLICATE: "true"
+      SECRET_ACCESS_KEY: ci-secret
+      ACCESS_KEY_ID: ci-access-key
+      STRIPE_SECRET_KEY: sk_test_ci
+      STRIPE_WEB_HOOK_SECRET: whsec_ci
+      PRICE_ID_STARTER: price_ci_starter
+      PRICE_ID_PRO: price_ci_pro
+      PRICE_ID_ELITE: price_ci_elite
+      MAUTIC_BASE_URL: http://127.0.0.1:9
+      MAUTIC_USERNAME: ci-mautic
+      MAUTIC_PASSWORD: ci-mautic-password
+      CRON_SECRET: ci-cron-secret
+      MYLEAD_SECURITY_KEY: ci-mylead-key
+      IPAPI_KEY: ci-ipapi-key
+      PUPPETEER_SKIP_DOWNLOAD: "true"
+      GENERATION_OUTPUT_PREFIX: generation-staging/
+
+    steps:
+      - name: Check out exact application source
+        uses: actions/checkout@v4
+        with:
+          ref: 5b658bfef6919400254426077d520da5b3818481
+          fetch-depth: 0
+
+      - name: Verify immutable application checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$APPLICATION_SHA"
+          test "$(git status --porcelain)" = ""
+          test -n "${NEXT_PUBLIC_STRIPE_KEY:-}"
+          test -n "${NEXT_PUBLIC_AWS_REGION_GAMING:-}"
+          test -n "${NEXT_PUBLIC_S3_BUCKET_NAME_GAMING:-}"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci --include=dev
+
+      - name: Generate Prisma client
+        run: npx prisma generate --schema prisma/schema.prisma
+
+      - name: Validate and apply disposable PostgreSQL migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          for (const name of ["DATABASE_URL", "GAMING_DB_SERVICE_TEST_DATABASE_URL"]) {
+            const value = process.env[name];
+            const url = new URL(value);
+            if (url.protocol !== "postgresql:" || url.hostname !== "127.0.0.1" ||
+                url.port !== "5432" || url.pathname !== "/gaminglogoai_ci" ||
+                url.search || url.hash) throw new Error(`${name} is not the CI database`);
+          }
+          NODE
+          test "$(find prisma/migrations -mindepth 1 -maxdepth 1 -type d | wc -l)" = "25"
+          npx prisma migrate deploy --schema prisma/schema.prisma
+
+      - name: Install test-only Worker database dependencies
+        working-directory: workers/db
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund
+
+      - name: Install test-only application postgres driver
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund postgres@3.4.7
+
+      - name: Run database, auth, generation and rendering regressions
+        run: |
+          node --experimental-strip-types --test --test-concurrency=1 \
+            src/server/__tests__/requestAuth.test.ts \
+            src/server/__tests__/requestDbService.test.ts \
+            src/server/__tests__/authOptionsFactory.test.ts \
+            workers/db/src/auth.remote.integration.test.ts \
+            src/server/__tests__/trpcContext.test.ts
+          node --experimental-strip-types --test --test-concurrency=1 \
+            src/server/__tests__/dbService.integration.test.ts \
+            src/server/__tests__/dbService.remote.test.ts \
+            workers/db/src/index.test.ts \
+            workers/db/src/remote.integration.test.ts \
+            src/server/__tests__/generation.test.ts \
+            workers/db/src/generation.remote.integration.test.ts \
+            src/server/__tests__/generate.procedure.integration.test.ts \
+            src/server/__tests__/imageWatermark.render.test.ts
+
+      - name: Typecheck, lint and Next build
+        run: |
+          npx tsc --noEmit --allowImportingTsExtensions
+          npx tsc --project workers/db/tsconfig.json
+          npx eslint --parser-options '{"project":["tsconfig.json","workers/db/tsconfig.json"]}' \
+            src/server/api/trpc.ts src/server/__tests__/trpcContext.test.ts \
+            src/server/generation src/server/auth.ts src/server/requestAuth.ts \
+            src/server/requestDbService.ts workers/db/src
+          npm run build
+        env:
+          NODE_ENV: production
+
+      - name: Verify dependency traces
+        run: |
+          node --test scripts/check-worker-dependency-traces.test.mjs
+          node scripts/check-worker-dependency-traces.mjs
+
+      - name: Build deployable service-generation OpenNext bundle
+        run: npx opennextjs-cloudflare build
+        env:
+          NODE_ENV: production
+          SKIP_ENV_VALIDATION: "true"
+          DB_AUTH_BACKEND: service
+          DB_READS_BACKEND: service
+          DB_GENERATION_BACKEND: service
+          GENERATION_EXECUTION_BACKEND: service
+          GENERATION_EXECUTION_SCOPE: gaminglogoai-staging
+          CLOUDFLARE_READ_ONLY_MODE: "false"
+          AUTH_EXTERNAL_SYNC_MODE: disabled
+          NEXTAUTH_URL: ${{ env.STAGING_ORIGIN }}
+          HOST_NAME: ${{ env.STAGING_ORIGIN }}
+          NEXT_PUBLIC_STRIPE_KEY: ${{ secrets.STAGING_NEXT_PUBLIC_STRIPE_KEY }}
+          NEXT_PUBLIC_AWS_REGION_GAMING: ${{ secrets.STAGING_NEXT_PUBLIC_AWS_REGION_GAMING }}
+          NEXT_PUBLIC_S3_BUCKET_NAME_GAMING: ${{ secrets.STAGING_NEXT_PUBLIC_S3_BUCKET_NAME_GAMING }}
+
+      - name: Validate staging config and Wrangler dry-runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(sha256sum wrangler.gaminglogoai-executor-staging.jsonc | cut -d ' ' -f1 | tr '[:lower:]' '[:upper:]')" = "$EXPECTED_CONFIG_SHA256"
+          node scripts/validate-executor-staging-config.mjs
+          npx wrangler@4.148.0 deploy --config wrangler.gaminglogoai-executor-staging.jsonc --dry-run --outdir .ci-root-wrangler-dry-run
+          if npx wrangler@4.148.0 versions upload --help 2>&1 | grep -q -- '--dry-run'; then
+            npx wrangler@4.148.0 versions upload --config wrangler.gaminglogoai-executor-staging.jsonc --dry-run --message "candidate-${GITHUB_RUN_ID}-${GITHUB_SHA}"
+          else
+            echo 'versions-upload-dry-run: unsupported by Wrangler 4.148.0; no upload attempted'
+          fi
+
+      - name: Prepare deployable root artifact and provenance
+        id: package
+        shell: bash
+        env:
+          WORKFLOW_SHA: ${{ github.sha }}
+          WORKFLOW_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          rm -rf .ci-deployable-root .ci-deployable-root.zip
+          mkdir -p .ci-deployable-root
+          cp -a .open-next/. .ci-deployable-root/
+          test -s .ci-deployable-root/worker.js
+          test -d .ci-deployable-root/assets
+          test -d .ci-deployable-root/server-functions
+          find .ci-deployable-root -type f -print0 | sort -z | xargs -0 grep -IlE '(^|[^[:alnum:]])(sk_(live|test)_[A-Za-z0-9]+|whsec_[A-Za-z0-9]+|BEGIN [A-Z ]+ PRIVATE KEY|postgres(ql)?://[^[:space:]]+:[^[:space:]]+@)' && { echo 'credential-like content found'; exit 1; } || true
+          if find .ci-deployable-root -type f \( -iname '*wrangler*' -o -iname '.env*' -o -iname '*receipt*' -o -path '*/.wrangler/*' \) | grep -q .; then
+            echo 'forbidden config, environment, receipt, or Wrangler state in deployable artifact'
+            exit 1
+          fi
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
+          import path from 'node:path';
+          const root = '.ci-deployable-root';
+          const files = [];
+          async function walk(dir) {
+            for (const name of (await readdir(dir)).sort()) {
+              const full = path.join(dir, name);
+              const info = await stat(full);
+              if (info.isDirectory()) await walk(full);
+              else {
+                const bytes = await readFile(full);
+                files.push({ path: path.relative(root, full).replaceAll(path.sep, '/'), size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
+              }
+            }
+          }
+          await walk(root);
+          const manifest = { schemaVersion: 1, files };
+          const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
+          await writeFile(path.join(root, 'content-manifest.json'), manifestBytes);
+          const provenance = {
+            schemaVersion: 1,
+            purpose: 'gaminglogoai-staging-root-deployable-candidate',
+            applicationSha: process.env.APPLICATION_SHA,
+            workflowSha: process.env.WORKFLOW_SHA,
+            workflowRunId: process.env.WORKFLOW_RUN_ID,
+            deployable: true,
+            fixtureOnly: false,
+            nodeVersion: process.version,
+            nextVersion: '15.5.29',
+            openNextVersion: '1.20.17',
+            wranglerVersion: '4.148.0',
+            wranglerConfigSha256: process.env.EXPECTED_CONFIG_SHA256.toLowerCase(),
+            serviceBindings: { DB_SERVICE: 'gaminglogoai-db-staging', GENERATION_EXECUTOR: 'gaminglogoai-generation-gateway-staging' },
+            runtimeProfile: { DB_AUTH_BACKEND: 'service', DB_READS_BACKEND: 'service', DB_GENERATION_BACKEND: 'service', GENERATION_EXECUTION_BACKEND: 'service', GENERATION_EXECUTION_SCOPE: 'gaminglogoai-staging', CLOUDFLARE_READ_ONLY_MODE: 'false', AUTH_EXTERNAL_SYNC_MODE: 'disabled' },
+            publicBuildInputNames: ['NEXT_PUBLIC_STRIPE_KEY', 'NEXT_PUBLIC_AWS_REGION_GAMING', 'NEXT_PUBLIC_S3_BUCKET_NAME_GAMING'],
+            publicBuildInputsPresent: ['NEXT_PUBLIC_STRIPE_KEY', 'NEXT_PUBLIC_AWS_REGION_GAMING', 'NEXT_PUBLIC_S3_BUCKET_NAME_GAMING'].every((name) => Boolean(process.env[name])),
+            contentManifestSha256: createHash('sha256').update(manifestBytes).digest('hex'),
+            buildFileCount: files.length,
+            buildBytes: files.reduce((sum, file) => sum + file.size, 0),
+          };
+          await writeFile(path.join(root, 'build-provenance.json'), `${JSON.stringify(provenance, null, 2)}\n`);
+          NODE
+          zip -X -qr .ci-deployable-root.zip .ci-deployable-root
+          sha256sum .ci-deployable-root.zip
+          sha256sum .ci-deployable-root/content-manifest.json
+          node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          const p = JSON.parse(await readFile('.ci-deployable-root/build-provenance.json', 'utf8'));
+          if (p.applicationSha !== process.env.APPLICATION_SHA || p.workflowSha !== process.env.WORKFLOW_SHA || p.deployable !== true || p.fixtureOnly !== false) throw new Error('provenance mismatch');
+          NODE
+
+      - name: Preserve deployable staging root artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaminglogoai-open-next-staging-root-deployable-${{ github.sha }}
+          path: .ci-deployable-root.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Preserve deployable root provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaminglogoai-open-next-staging-root-provenance-${{ github.sha }}
+          path: |
+            .ci-deployable-root/build-provenance.json
+            .ci-deployable-root/content-manifest.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Diff check
+        run: git diff --check
