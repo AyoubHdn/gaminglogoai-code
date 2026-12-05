@@ -70,8 +70,33 @@ void test("Worker RPC boundary reads disposable PostgreSQL", async () => {
     const community = await rpc("icons.getCommunityIcons", { limit: 1 });
     assert.equal(community.ok, true);
     assert.equal(community.data[0]?.id, prefix + "-other");
+
+    const completedId = "c".repeat(64);
+    await prisma.icon.create({
+      data: { id: completedId, userId, prompt: "completed", imageKey: "generation-staging/" + completedId },
+    });
+    await prisma.gamingGenerationRequest.create({
+      data: {
+        userId,
+        requestId: "11111111-1111-4111-8111-111111111111",
+        fingerprint: prefix,
+        creditCost: 1,
+        state: "completed",
+        icons: [{ id: completedId, prompt: "completed", imageKey: null }],
+        shouldWatermark: false,
+      },
+    });
+    const owned = await rpc("icons.getOwnedCompletedIcon", { userId, iconId: completedId });
+    assert.equal(owned.ok, true);
+    assert.equal(owned.data.id, completedId);
+    assert.equal(owned.data.userId, userId);
+    assert.equal(owned.data.imageKey, "generation-staging/" + completedId);
+    const notOwned = await rpc("icons.getOwnedCompletedIcon", { userId: otherUserId, iconId: completedId });
+    assert.deepEqual(notOwned, { ok: true, data: null });
   } finally {
+    await prisma.gamingGenerationRequest.deleteMany({ where: { fingerprint: prefix } });
     await prisma.icon.deleteMany({ where: { id: { startsWith: prefix } } });
+    await prisma.icon.deleteMany({ where: { id: "c".repeat(64) } });
     await prisma.user.deleteMany({ where: { id: { startsWith: prefix } } });
     await sql.end({ timeout: 1 });
     await prisma.$disconnect();

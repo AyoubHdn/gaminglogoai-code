@@ -1,4 +1,4 @@
-type Env = {
+export type Env = {
   GENERATION_EXECUTOR_HMAC_SECRET: string;
   GENERATION_EXECUTION_SCOPE: string;
   AWS_REGION: string;
@@ -127,7 +127,7 @@ async function signedLambdaRequest(
     authorization,
   });
   if (env.AWS_SESSION_TOKEN) headers.set("x-amz-security-token", env.AWS_SESSION_TOKEN);
-  return fetch(target, { method: "POST", headers, body });
+  return fetch(target, { method: "POST", headers, body, redirect: "manual" });
 }
 
 export default {
@@ -144,10 +144,23 @@ export default {
     )
       return jsonResponse({ ok: false, error: "EXECUTOR_AUTH_FAILED" }, 401);
     try {
-      const target = JSON.parse(body) as { userId?: unknown };
-      if (!target.userId) return jsonResponse({ ok: false, error: "EXECUTION_REQUEST_INVALID" }, 400);
-      if ((target as { executionScope?: unknown }).executionScope !== env.GENERATION_EXECUTION_SCOPE)
+      const target = JSON.parse(body) as {
+        operation?: unknown;
+        userId?: unknown;
+        outputId?: unknown;
+        executionScope?: unknown;
+      };
+      if (target.executionScope !== env.GENERATION_EXECUTION_SCOPE)
         return jsonResponse({ ok: false, error: "EXECUTION_SCOPE_MISMATCH" }, 400);
+      if (target.operation === "sign-image") {
+        if (typeof target.outputId !== "string" || !/^[a-f0-9]{64}$/.test(target.outputId))
+          return jsonResponse({ ok: false, error: "IMAGE_REQUEST_INVALID" }, 400);
+      } else if (target.operation === "execute" || target.operation === undefined) {
+        if (typeof target.userId !== "string" || target.userId.length === 0)
+          return jsonResponse({ ok: false, error: "EXECUTION_REQUEST_INVALID" }, 400);
+      } else {
+        return jsonResponse({ ok: false, error: "EXECUTION_REQUEST_INVALID" }, 400);
+      }
     } catch {
       return jsonResponse({ ok: false, error: "EXECUTION_REQUEST_INVALID" }, 400);
     }

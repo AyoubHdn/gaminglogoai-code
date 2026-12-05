@@ -1,0 +1,188 @@
+name: GamingLogoAI private image delivery review
+
+on:
+  push:
+    branches:
+      - staging/gaminglogoai-private-image-delivery-5b
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: gaminglogoai_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_user -d gaminglogoai_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/gaminglogoai_ci
+      GAMING_DB_SERVICE_TEST_DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/gaminglogoai_ci
+      NEXTAUTH_SECRET: fixture-nextauth-secret
+      NEXTAUTH_URL: https://gaminglogoai-cloudflare-staging.invalid
+      HOST_NAME: https://gaminglogoai-cloudflare-staging.invalid
+      GOOGLE_CLIENT_ID: fixture-google-client
+      GOOGLE_CLIENT_SECRET: fixture-google-secret
+      REPLICATE_API_TOKEN: fixture-replicate-token
+      MOCK_REPLICATE: "true"
+      SECRET_ACCESS_KEY: fixture-secret
+      ACCESS_KEY_ID: fixture-access
+      STRIPE_SECRET_KEY: fixture-stripe-secret
+      STRIPE_WEB_HOOK_SECRET: fixture-webhook-secret
+      PRICE_ID_STARTER: price_fixture_starter
+      PRICE_ID_PRO: price_fixture_pro
+      PRICE_ID_ELITE: price_fixture_elite
+      MAUTIC_BASE_URL: https://mautic.invalid
+      MAUTIC_USERNAME: fixture-mautic-user
+      MAUTIC_PASSWORD: fixture-mautic-password
+      CRON_SECRET: fixture-cron
+      MYLEAD_SECURITY_KEY: fixture-mylead
+      IPAPI_KEY: fixture-ipapi
+      NEXT_PUBLIC_STRIPE_KEY: pk_test_fixture
+      NEXT_PUBLIC_AWS_REGION_GAMING: us-east-1
+      NEXT_PUBLIC_S3_BUCKET_NAME_GAMING: gaminglogoai-fixture
+      AUTH_EXTERNAL_SYNC_MODE: disabled
+      DB_AUTH_BACKEND: service
+      DB_READS_BACKEND: service
+      DB_GENERATION_BACKEND: service
+      GENERATION_EXECUTION_BACKEND: service
+      GENERATION_EXECUTION_SCOPE: gaminglogoai-staging
+      GENERATION_OUTPUT_PREFIX: generation-staging/
+      CLOUDFLARE_READ_ONLY_MODE: "false"
+      GENERATION_EXECUTOR_HMAC_SECRET: fixture-generation-hmac
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify checked out source
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor 5b658bfef6919400254426077d520da5b3818481 HEAD
+
+      - name: Install application dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Install disposable PostgreSQL test driver
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund postgres@3.4.7
+
+      - name: Guard disposable database and apply migrations
+        run: |
+          node --input-type=module <<'NODE'
+          const url = new URL(process.env.DATABASE_URL);
+          if (url.protocol !== 'postgresql:' || url.hostname !== '127.0.0.1' || url.port !== '5432' || url.pathname !== '/gaminglogoai_ci' || url.search || url.hash) throw new Error('database target guard failed');
+          NODE
+          npx prisma migrate deploy
+
+      - name: Install DB Worker dependencies
+        working-directory: workers/db
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Install executor dependencies
+        working-directory: workers/generation-executor
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: DB and image-delivery integration tests
+        run: >-
+          node --experimental-strip-types --experimental-loader ./scripts/resolve-src-alias-loader.mjs
+          --test --test-concurrency=1
+          src/server/__tests__/dbService.test.ts
+          src/server/__tests__/dbService.remote.test.ts
+          src/server/__tests__/generationImage.test.ts
+          src/server/generation/imageDelivery.test.ts
+          workers/db/src/index.test.ts
+          workers/db/src/remote.integration.test.ts
+
+      - name: Protected generation regression
+        run: >-
+          node --experimental-strip-types --experimental-loader ./scripts/resolve-src-alias-loader.mjs
+          --test --test-concurrency=1
+          src/server/__tests__/generate.procedure.integration.test.ts
+
+      - name: Executor and gateway regressions
+        run: >-
+          node --experimental-strip-types --test --test-concurrency=1
+          workers/generation-executor/test/handler.test.ts
+          workers/generation-executor/test/image-signer.test.ts
+          workers/generation-executor/test/output-prefix.test.ts
+          workers/generation-executor/test/pipeline-replicate.test.mjs
+          workers/generation-executor-gateway/src/index.sigv4.test.mjs
+          workers/generation-executor-gateway/src/index.sigv4.sdk.test.mjs
+
+      - name: Application and Worker typecheck
+        run: npx tsc --noEmit --allowImportingTsExtensions
+
+      - name: Focused lint
+        run: >-
+          npx eslint
+          src/server/api/generationImage.ts
+          src/server/api/routers/generate.ts
+          src/server/api/routers/icons.ts
+          src/server/dbService.ts
+          src/server/generation/imageDelivery.ts
+          src/server/generation/imageSigner.ts
+          src/server/generation/requestImageSigner.ts
+          workers/db/src/index.ts
+          workers/generation-executor/src/handler.ts
+          workers/generation-executor/src/imageSigner.ts
+          workers/generation-executor-gateway/src/index.ts
+
+      - name: Next.js production build
+        run: npm run build
+        env:
+          NODE_ENV: production
+
+      - name: OpenNext Cloudflare build
+        run: npx opennextjs-cloudflare build
+        env:
+          NODE_ENV: production
+
+      - name: Root and DB Worker dry-runs
+        run: |
+          npx wrangler@4.148.0 deploy --dry-run --config wrangler.gaminglogoai-executor-staging.jsonc
+          npx wrangler@4.148.0 deploy --dry-run --config workers/db/wrangler.jsonc
+
+      - name: Configuration and diff checks
+        run: |
+          if git grep -n -I -E '(REPLICATE_API_TOKEN|GENERATION_EXECUTOR_HMAC_SECRET|AWS_SECRET_ACCESS_KEY|DATABASE_URL)=' -- ':!package-lock.json' ':!workers/generation-executor/package-lock.json'; then exit 1; fi
+          git diff --check
+
+      - name: Create review-only provenance
+        run: |
+          mkdir -p review-only
+          node --input-type=module <<'NODE'
+          import { writeFile } from 'node:fs/promises';
+          await writeFile('review-only/provenance.json', JSON.stringify({
+            reviewOnly: true,
+            deployable: false,
+            sourceSha: process.env.GITHUB_SHA,
+            baseSha: '5b658bfef6919400254426077d520da5b3818481',
+            liveResourcesChanged: false,
+            secretValuesIncluded: false,
+          }, null, 2) + '\n');
+          NODE
+
+      - name: Upload review-only artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaminglogoai-private-image-delivery-review-only
+          path: review-only/provenance.json
+          if-no-files-found: error

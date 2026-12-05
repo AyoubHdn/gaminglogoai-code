@@ -125,17 +125,17 @@ function parseResult(value: unknown): GenerationExecutionResult {
     };
   }
 
-  if (
-    value.status !== "completed" ||
-    !Array.isArray(value.outputIds) ||
-    value.outputIds.some((id) => typeof id !== "string")
-  )
+  if (value.status !== "completed" || !isStringArray(value.outputIds))
     throw new GenerationError("GENERATION_EXECUTION_AMBIGUOUS");
 
   return {
     status: "completed",
     outputIds: value.outputIds,
   };
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item): item is string => typeof item === "string");
 }
 
 export function createRemoteGenerationExecutor(
@@ -155,6 +155,7 @@ export function createRemoteGenerationExecutor(
       try {
         response = await binding.fetch("https://generation-executor.internal/execute", {
           method: "POST",
+          redirect: "manual",
           headers: {
             "content-type": "application/json",
             "x-generation-executor-timestamp": timestamp,

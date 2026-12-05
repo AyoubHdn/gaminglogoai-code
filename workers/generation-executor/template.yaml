@@ -45,7 +45,10 @@ Resources:
                 Resource: !GetAtt ExecutionTable.Arn
               - Effect: Allow
                 Action: [s3:PutObject]
-                Resource: !Sub arn:${AWS::Partition}:s3:::${BucketName}/*
+                Resource: !Sub arn:${AWS::Partition}:s3:::${BucketName}/generation-staging/*
+              - Effect: Allow
+                Action: [s3:GetObject]
+                Resource: !Sub arn:${AWS::Partition}:s3:::${BucketName}/generation-staging/*
               - Effect: Allow
                 Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
                 Resource: '*'

@@ -18,7 +18,7 @@ import {
   getFilledBannerSocialHandles,
 } from "~/lib/bannerSocials";
 import { getTemplateById } from "~/lib/templateBrowser";
-import { S3_BASE } from "~/utils/s3Paths";
+import { s3Style } from "~/utils/s3Paths";
 import { api, type RouterOutputs } from "~/utils/api";
 
 type UserIcon = RouterOutputs["icons"]["getIcons"][number];
@@ -38,7 +38,7 @@ const SOCIAL_PLATFORM_ICONS: Record<BannerSocialPlatformId, IconType> = {
 };
 
 function getDesignImageUrl(icon: UserIcon): string {
-  return `${S3_BASE}/${icon.imageKey ?? icon.id}`;
+  return s3Style(icon.imageKey ?? icon.id);
 }
 
 function getPromptLabel(prompt: string | null | undefined): string {

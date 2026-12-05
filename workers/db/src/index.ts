@@ -24,7 +24,10 @@ type ReadOperation =
   | "user.getHasPurchasedCredits"
   | "icons.getSavedIcons"
   | "icons.getEmoteBases"
-  | "icons.getCommunityIcons";
+  | "icons.getCommunityIcons"
+  | "icons.getOwnedCompletedIcon";
+
+const IMAGE_ID_PATTERN = /^[a-f0-9]{64}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -126,6 +129,16 @@ async function dispatch(
         [limit],
       );
       return serializeIcons(rows);
+    }
+    case "icons.getOwnedCompletedIcon": {
+      const userId = stringInput(input, "userId");
+      const iconId = stringInput(input, "iconId");
+      if (!IMAGE_ID_PATTERN.test(iconId)) throw new Error("Invalid iconId");
+      const rows = await query(
+        'SELECT i."id", i."prompt", i."userId", i."imageKey", i."createdAt" FROM "Icon" i WHERE i."id" = $1 AND i."userId" = $2 AND EXISTS (SELECT 1 FROM "GamingGenerationRequest" g WHERE g."userId" = i."userId" AND g."state" = \'completed\' AND g."icons" @> $3::jsonb) LIMIT 1',
+        [iconId, userId, JSON.stringify([{ id: iconId }])],
+      );
+      return rows.length === 0 ? null : serializeIcons(rows)[0];
     }
     default:
       throw new Error("Unsupported DB operation");

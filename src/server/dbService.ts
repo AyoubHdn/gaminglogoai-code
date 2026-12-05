@@ -6,16 +6,21 @@ export type GamingDbService = {
   getSavedIcons(userId: string): Promise<Icon[]>;
   getEmoteBases(userId: string): Promise<Icon[]>;
   getCommunityIcons(limit?: number): Promise<Icon[]>;
+  getOwnedCompletedIcon(userId: string, iconId: string): Promise<Icon | null>;
 };
 
-export type GamingPrismaClient = Pick<PrismaClient, "user" | "icon">;
+export type GamingPrismaClient = Pick<
+  PrismaClient,
+  "user" | "icon" | "gamingGenerationRequest"
+>;
 
 export type DbServiceOperation =
   | "user.getCredits"
   | "user.getHasPurchasedCredits"
   | "icons.getSavedIcons"
   | "icons.getEmoteBases"
-  | "icons.getCommunityIcons";
+  | "icons.getCommunityIcons"
+  | "icons.getOwnedCompletedIcon";
 
 export type DbServiceBinding = {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
@@ -107,6 +112,25 @@ export function createPrismaDbService(
         orderBy: { createdAt: "desc" },
       });
     },
+
+    async getOwnedCompletedIcon(userId, iconId) {
+      const icon = await prisma.icon.findFirst({
+        where: { id: iconId, userId },
+      });
+      if (!icon) return null;
+      const requests = await prisma.gamingGenerationRequest.findMany({
+        where: { userId, state: "completed" },
+        select: { icons: true },
+      });
+      const belongsToCompletedRequest = requests.some((request) =>
+        Array.isArray(request.icons) &&
+        request.icons.some(
+          (value) =>
+            isRecord(value) && value.id === iconId,
+        ),
+      );
+      return belongsToCompletedRequest ? icon : null;
+    },
   };
 }
 
@@ -161,6 +185,11 @@ export function createRemoteGamingDbService(
 
     async getCommunityIcons(limit = 50) {
       return parseIconList(await call("icons.getCommunityIcons", { limit }));
+    },
+
+    async getOwnedCompletedIcon(userId, iconId) {
+      const value = await call("icons.getOwnedCompletedIcon", { userId, iconId });
+      return value === null ? null : parseIcon(value);
     },
   };
 }

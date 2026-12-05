@@ -7,6 +7,7 @@ import {
   type ExecutionStore,
 } from "./store.ts";
 import { validateExecutionRequest } from "./validation.ts";
+import { createReadOnlyImageSigner, type ReadOnlyImageSigner } from "./imageSigner.ts";
 
 export type LambdaEvent = {
   body?: string | null;
@@ -23,6 +24,7 @@ export type HandlerDependencies = {
   store: ExecutionStore;
   pipeline: ExecutorPipeline;
   now?: () => number;
+  imageSigner?: ReadOnlyImageSigner;
 };
 
 function response(statusCode: number, data: unknown): LambdaResponse {
@@ -64,6 +66,34 @@ export function createGenerationExecutorHandler(dependencies: HandlerDependencie
       )
     )
       return response(401, { ok: false, error: "EXECUTOR_AUTH_FAILED" });
+
+    let rawInput: unknown;
+    try {
+      rawInput = JSON.parse(body) as unknown;
+    } catch {
+      return response(400, { ok: false, error: "REQUEST_BODY_INVALID" });
+    }
+    if (
+      typeof rawInput === "object" && rawInput !== null &&
+      (rawInput as { operation?: unknown }).operation === "sign-image"
+    ) {
+      const input = rawInput as { outputId?: unknown; executionScope?: unknown };
+      if (
+        typeof input.outputId !== "string" ||
+        !/^[a-f0-9]{64}$/.test(input.outputId) ||
+        input.executionScope !== dependencies.config.executionScope
+      ) return response(400, { ok: false, error: "IMAGE_REQUEST_INVALID" });
+      if (!dependencies.imageSigner)
+        return response(503, { ok: false, error: "IMAGE_SIGNING_UNAVAILABLE" });
+      try {
+        return response(200, {
+          ok: true,
+          data: await dependencies.imageSigner.sign(input.outputId),
+        });
+      } catch {
+        return response(503, { ok: false, error: "IMAGE_SIGNING_FAILED" });
+      }
+    }
 
     let input: GenerationExecutionRequest;
     try {
@@ -126,6 +156,7 @@ export async function handler(event: LambdaEvent): Promise<LambdaResponse> {
       config,
       store: new DynamoExecutionStore(config),
       pipeline: createNodeExecutorPipeline(config),
+      imageSigner: createReadOnlyImageSigner(config),
     });
   })();
   return liveHandler(event);

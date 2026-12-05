@@ -96,6 +96,26 @@ void test("remote adapter crosses the real Worker RPC boundary", async () => {
         })),
       ],
     });
+    const completedIconId = "d".repeat(64);
+    await prisma.icon.create({
+      data: {
+        id: completedIconId,
+        userId: userA,
+        prompt: "completed",
+        imageKey: "generation-staging/" + completedIconId,
+      },
+    });
+    await prisma.gamingGenerationRequest.create({
+      data: {
+        userId: userA,
+        requestId: "22222222-2222-4222-8222-222222222222",
+        fingerprint: prefix + "-completed",
+        creditCost: 1,
+        state: "completed",
+        icons: [{ id: completedIconId, prompt: "completed", imageKey: null }],
+        shouldWatermark: false,
+      },
+    });
 
     const remote = createRemoteGamingDbService(createWorkerBinding());
 
@@ -135,6 +155,8 @@ void test("remote adapter crosses the real Worker RPC boundary", async () => {
     const remoteCommunity = await remote.getCommunityIcons(3);
     assert.deepEqual(remoteCommunity.map((row) => row.id), prismaCommunity.map((row) => row.id));
     assert.ok(remoteCommunity.every((row) => row.createdAt instanceof Date));
+    assert.equal((await remote.getOwnedCompletedIcon(userA, completedIconId))?.id, completedIconId);
+    assert.equal(await remote.getOwnedCompletedIcon(userB, completedIconId), null);
 
     const prismaClamped = await prismaService.getCommunityIcons(500);
     const remoteClamped = await remote.getCommunityIcons(500);
@@ -162,7 +184,9 @@ void test("remote adapter crosses the real Worker RPC boundary", async () => {
     );
     assert.equal(await prismaService.getCredits(userA), 19);
   } finally {
+    await prisma.gamingGenerationRequest.deleteMany({ where: { fingerprint: { startsWith: prefix } } });
     await prisma.icon.deleteMany({ where: { id: { startsWith: prefix } } });
+    await prisma.icon.deleteMany({ where: { id: "d".repeat(64) } });
     await prisma.user.deleteMany({ where: { id: { startsWith: prefix } } });
     await sql.end({ timeout: 1 });
     await prisma.$disconnect();

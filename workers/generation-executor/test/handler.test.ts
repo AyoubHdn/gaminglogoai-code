@@ -29,7 +29,7 @@ const input: GenerationExecutionRequest = {
   plannedOutputIds: [],
 };
 
-async function signedEvent(body: string, now = Date.now()) {
+function signedEvent(body: string, now = Date.now()) {
   const timestamp = String(now);
   return {
     body,
@@ -54,15 +54,16 @@ function fixture(
   };
 }
 
-test("rejects invalid authentication before provider or storage", async () => {
+void test("rejects invalid authentication before provider or storage", async () => {
   let calls = 0;
   const { handler } = fixture({
-    async generate() {
+    generate() {
       calls++;
-      return [];
+      return Promise.resolve([]);
     },
-    async upload() {
+    upload() {
       calls++;
+      return Promise.resolve();
     },
   });
   const response = await handler({ body: JSON.stringify(input), headers: {} });
@@ -70,7 +71,42 @@ test("rejects invalid authentication before provider or storage", async () => {
   assert.equal(calls, 0);
 });
 
-test("deduplicates concurrent execution and replays completion", async () => {
+void test("sign-image is a read-only authenticated operation", async () => {
+  const outputId = "b".repeat(64);
+  let signerCalls = 0;
+  const { handler } = {
+    handler: createGenerationExecutorHandler({
+      config,
+      store: new MemoryExecutionStore(config.executionScope),
+      pipeline: {
+        generate() { return Promise.reject(new Error("generation must not run")); },
+        upload() { return Promise.reject(new Error("upload must not run")); },
+      },
+      imageSigner: {
+        sign(id) {
+          signerCalls++;
+          assert.equal(id, outputId);
+          return Promise.resolve({ status: "signed" as const, url: "https://signed.invalid/object", expiresAt: Date.now() + 120_000 });
+        },
+      },
+    }),
+  };
+  const body = JSON.stringify({
+    operation: "sign-image",
+    outputId,
+    executionScope: config.executionScope,
+  });
+  const response = await handler(signedEvent(body));
+  assert.equal(response.statusCode, 200);
+  assert.equal(signerCalls, 1);
+  assert.match(response.body, /signed/);
+  const invalid = JSON.stringify({ operation: "sign-image", outputId: "../private", executionScope: config.executionScope });
+  const invalidResponse = await handler(signedEvent(invalid));
+  assert.equal(invalidResponse.statusCode, 400);
+  assert.equal(signerCalls, 1);
+});
+
+void test("deduplicates concurrent execution and replays completion", async () => {
   const { prepareLogoRequest } = await import("../../../src/server/generation/contract.ts");
   const prepared = await prepareLogoRequest(input);
   const valid = {
@@ -86,12 +122,13 @@ test("deduplicates concurrent execution and replays completion", async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
       return ["fixture-image"];
     },
-    async upload() {
+    upload() {
       uploadCalls++;
+      return Promise.resolve();
     },
   });
   const body = JSON.stringify(valid);
-  const event = await signedEvent(body);
+  const event = signedEvent(body);
   const [first, second] = await Promise.all([handler(event), handler(event)]);
   assert.equal([first.statusCode, second.statusCode].filter((code) => code === 200).length, 2);
   assert.equal(providerCalls, 1);

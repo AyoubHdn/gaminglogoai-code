@@ -19,6 +19,7 @@ import {
   type LogoRequest,
 } from "~/server/generation/contract";
 import { withCreditTransaction } from "~/server/lib/creditTransaction";
+import { stableGenerationImageUrl } from "~/server/generation/imageDelivery";
 
 const BUCKET_NAME = env.NEXT_PUBLIC_S3_BUCKET_NAME_GAMING; // Replace with your S3 bucket name
 
@@ -115,7 +116,7 @@ export function createGenerateRouter(
             },
           );
           return completed.icons.map((icon) => ({
-            imageUrl: `https://${BUCKET_NAME}.s3.${env.NEXT_PUBLIC_AWS_REGION_GAMING}.amazonaws.com/${icon.id}`,
+            imageUrl: stableGenerationImageUrl(env.HOST_NAME, icon.id),
             watermarked: completed.shouldWatermark,
           }));
         } catch (error) {

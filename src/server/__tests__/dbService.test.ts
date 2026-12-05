@@ -13,6 +13,12 @@ function createFakePrisma() {
       return Promise.resolve([] as Icon[]);
     },
   };
+  const gamingGenerationRequest = {
+    findMany() {
+      calls.push({ model: "gamingGenerationRequest", args: {} });
+      return Promise.resolve([] as Array<{ icons: unknown }>);
+    },
+  };
   const user = {
     findUnique(args: unknown) {
       calls.push({ model: "user", args });
@@ -26,7 +32,7 @@ function createFakePrisma() {
   };
 
   return {
-    client: { user, icon } as unknown as PrismaClient,
+    client: { user, icon, gamingGenerationRequest } as unknown as PrismaClient,
     calls,
   };
 }

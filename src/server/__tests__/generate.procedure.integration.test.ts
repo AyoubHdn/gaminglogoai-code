@@ -73,6 +73,9 @@ const unusedReadService: ReadGamingDbService = {
   async getCommunityIcons() {
     throw new Error("read service is not used by generateIcon");
   },
+  async getOwnedCompletedIcon() {
+    throw new Error("read service is not used by generateIcon");
+  },
 };
 
 const sessionFor = (id: string): Session => ({

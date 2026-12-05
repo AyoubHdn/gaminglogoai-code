@@ -6,7 +6,7 @@ import { useState } from "react";
 import { api } from "~/utils/api"; // Ensure this uses GamingLogoAI's API endpoint if different
 import { useSession } from "next-auth/react"; // To check if user is logged in
 import Link from "next/link"; // For a CTA if no icons
-import { env } from "~/env.mjs"; // To get S3 bucket name if needed, or construct URL server-side
+import { s3Style } from "~/utils/s3Paths";
 import { SharePopup } from "~/component/SharePopup";
 import router, { useRouter } from "next/router";
 import { FaShareAlt } from "react-icons/fa";
@@ -19,8 +19,6 @@ const CollectionPage: NextPage = () => {
   const iconsQuery = api.icons.getIcons.useQuery(undefined, {
     enabled: status === "authenticated", // Only run query if authenticated
   });
-  const s3BucketName = env.NEXT_PUBLIC_S3_BUCKET_NAME_GAMING;
-  const awsRegion = env.NEXT_PUBLIC_AWS_REGION_GAMING || "us-east-1";
 
   const [popupImage, setPopupImage] = useState<string | null>(null);
   const [isDownloading, setIsDownloading] = useState<string | null>(null); // Track download state per image
@@ -32,8 +30,6 @@ const CollectionPage: NextPage = () => {
     useState<string>("");
   const router = useRouter();
 
-  const s3BucketUrl = `https://${s3BucketName}.s3.${awsRegion}.amazonaws.com`;
-
   const openPopup = (icon: { id: string; imageKey?: string | null }) => {
     setPopupImage(getS3ImageUrl(icon));
   };
@@ -43,7 +39,7 @@ const CollectionPage: NextPage = () => {
   };
 
   const getS3ImageUrl = (icon: { id: string; imageKey?: string | null }) => {
-    return `${s3BucketUrl}/${icon.imageKey ?? icon.id}`;
+    return s3Style(icon.imageKey ?? icon.id);
   };
 
   const handleDownload = async (icon: { id: string; imageKey?: string | null }, prompt?: string | null) => {

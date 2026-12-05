@@ -50,7 +50,7 @@ import { THUMBNAIL_PLATFORMS } from "~/data/thumbnailPlatforms";
 import { THUMBNAIL_GENERATION_CREDITS } from "~/data/thumbnailTemplates";
 import { getReferenceAwareGenerationCredits } from "~/lib/generationPricing";
 import { buildStudioDownloadFilename } from "~/lib/studioDownload";
-import { S3_BASE } from "~/utils/s3Paths";
+import { s3Style } from "~/utils/s3Paths";
 import { api, type RouterOutputs } from "~/utils/api";
 import { type ThumbnailDeepLinkContext } from "./StudioThumbnailWorkspace";
 
@@ -108,7 +108,7 @@ function getErrorMessage(error: unknown): string {
 }
 
 function getDesignImageUrl(icon: UserIcon): string {
-  return `${S3_BASE}/${icon.imageKey ?? icon.id}`;
+  return s3Style(icon.imageKey ?? icon.id);
 }
 
 function getPromptLabel(prompt: string | null | undefined): string {
