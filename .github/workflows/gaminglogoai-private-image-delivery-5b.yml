@@ -271,7 +271,21 @@ jobs:
           )
           cp "$LAMBDA_ZIP" .ci-candidates/lambda/gaminglogoai-generation-staging.zip
           cp ".codex-tmp-tests/generation-executor-staging-deployable-$APP_SHA/build-provenance.json" .ci-candidates/lambda/build-provenance.json
-          cp workers/generation-executor/template.yaml .ci-candidates/cloudformation/executor-staging-template.yaml
+          node --input-type=module <<'NODE'
+          import { readFile, writeFile } from 'node:fs/promises';
+          const target = '.ci-candidates/cloudformation/executor-staging-template.yaml';
+          let template = await readFile('workers/generation-executor/template.yaml', 'utf8');
+          const marker = '      Environment:\n';
+          if ((template.match(new RegExp(marker, 'g')) ?? []).length !== 1) throw new Error('unexpected executor template shape');
+          const parameters = `  ArtifactBucketName:\n    Type: String\n    Default: gaminglogoai-generation-artifacts-staging-333938648577\n  ArtifactObjectKey:\n    Type: String\n    Default: '<CANDIDATE_ARTIFACT_KEY>'\n  ArtifactObjectVersion:\n    Type: String\n    Default: '<CANDIDATE_ARTIFACT_VERSION>'\n  CandidateCodeSha256:\n    Type: String\n    Default: '<CANDIDATE_CODE_SHA256>'\n`;
+          const parameterMarker = 'Resources:\n';
+          if (!template.includes(parameterMarker)) throw new Error('executor template missing Resources marker');
+          template = template.replace(parameterMarker, parameters + parameterMarker);
+          const code = `      Code:\n        S3Bucket: !Ref ArtifactBucketName\n        S3Key: !Ref ArtifactObjectKey\n        S3ObjectVersion: !Ref ArtifactObjectVersion\n`;
+          template = template.replace(marker, code + marker);
+          template += `\n  GenerationExecutorVersion89a7ac0:\n    Type: AWS::Lambda::Version\n    Properties:\n      FunctionName: !Ref GenerationExecutor\n      CodeSha256: !Ref CandidateCodeSha256\n  GenerationExecutorAlias:\n    Type: AWS::Lambda::Alias\n    Properties:\n      FunctionName: !Ref GenerationExecutor\n      FunctionVersion: !GetAtt GenerationExecutorVersion89a7ac0.Version\n      Name: staging\n`;
+          await writeFile(target, template, 'utf8');
+          NODE
           cat > .ci-candidates/cloudformation/change-set-allowlist.json <<'JSON'
           {
             "stackName": "gaminglogoai-generation-staging",
