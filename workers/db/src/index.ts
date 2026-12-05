@@ -83,6 +83,23 @@ function serializeIcons(
   });
 }
 
+function completedRequestContainsIcon(value: unknown, iconId: string): boolean {
+  let parsed = value;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed) as unknown;
+    } catch {
+      return false;
+    }
+  }
+  return (
+    Array.isArray(parsed) &&
+    parsed.some(
+      (item) => isRecord(item) && item.id === iconId,
+    )
+  );
+}
+
 async function dispatch(
   operation: ReadOperation | AuthOperation,
   input: unknown,
@@ -134,9 +151,20 @@ async function dispatch(
       const userId = stringInput(input, "userId");
       const iconId = stringInput(input, "iconId");
       if (!IMAGE_ID_PATTERN.test(iconId)) throw new Error("Invalid iconId");
+      const completedRequests = await query(
+        'SELECT "icons" FROM "GamingGenerationRequest" WHERE "userId" = $1 AND "state" = $2',
+        [userId, "completed"],
+      );
+      if (
+        !completedRequests.some((row) =>
+          completedRequestContainsIcon(row.icons, iconId),
+        )
+      ) {
+        return null;
+      }
       const rows = await query(
-        'SELECT i."id", i."prompt", i."userId", i."imageKey", i."createdAt" FROM "Icon" i WHERE i."id" = $1 AND i."userId" = $2 AND EXISTS (SELECT 1 FROM "GamingGenerationRequest" g WHERE g."userId" = i."userId" AND g."state" = \'completed\' AND g."icons" @> $3::jsonb) LIMIT 1',
-        [iconId, userId, JSON.stringify([{ id: iconId }])],
+        'SELECT "id", "prompt", "userId", "imageKey", "createdAt" FROM "Icon" WHERE "id" = $1 AND "userId" = $2 LIMIT 1',
+        [iconId, userId],
       );
       return rows.length === 0 ? null : serializeIcons(rows)[0];
     }
