@@ -263,7 +263,8 @@ jobs:
           EXPECTED_SOURCE_SHA="$APP_SHA" node scripts/build-generation-executor-deployable.mjs > .ci-candidates/lambda/build-output.json
           LAMBDA_ZIP=$(node --input-type=module <<'NODE'
           import { readFile } from 'node:fs/promises';
-          const value = JSON.parse(await readFile('.ci-candidates/lambda/build-output.json', 'utf8'));
+          const lines = (await readFile('.ci-candidates/lambda/build-output.json', 'utf8')).trim().split(/\r?\n/);
+          const value = JSON.parse(lines.findLast((line) => line.startsWith('{')) ?? '');
           if (value.sourceSha !== process.env.APP_SHA || value.fixtureOnly !== false || value.credentialScan !== 'PASS') throw new Error('invalid Lambda build output');
           process.stdout.write(value.zip);
           NODE
