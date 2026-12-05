@@ -374,6 +374,30 @@ jobs:
           }
           NODE
 
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readdir, readFile } from 'node:fs/promises';
+          import path from 'node:path';
+          const sha = async (file) => createHash('sha256').update(await readFile(file)).digest('hex');
+          const summaries = {};
+          for (const key of ['root','db','gateway','lambda']) summaries[key] = JSON.parse(await readFile(`.ci-candidates/${key}-summary.json`, 'utf8'));
+          const operatorHashes = {};
+          for (const file of await readdir('.ci-candidates/operators')) if (file.endsWith('.ps1')) operatorHashes[file] = await sha(path.join('.ci-candidates/operators', file));
+          const lambdaLines = (await readFile('.ci-candidates/lambda/build-output.json', 'utf8')).trim().split(/\r?\n/);
+          const lambdaBuild = JSON.parse(lambdaLines.findLast((line) => line.startsWith('{')) ?? '');
+          console.log('CANDIDATE_HASHES=' + JSON.stringify({
+            applicationSha: process.env.APP_SHA,
+            workflowSha: process.env.WORKFLOW_SHA,
+            runId: process.env.GITHUB_RUN_ID,
+            candidates: Object.fromEntries(Object.entries(summaries).map(([key, value]) => [key, { artifactSha256: value.artifactSha256, manifestSha256: value.manifestSha256, configSha256: value.configSha256 }])),
+            lambdaInnerZipSha256: lambdaBuild.zipSha256,
+            lambdaSourcePackageLockSha256: lambdaBuild.sourcePackageLockSha256,
+            lambdaPackagedPackageLockSha256: lambdaBuild.packagedPackageLockSha256,
+            cloudformationTemplateSha256: await sha('.ci-candidates/cloudformation/executor-staging-template.yaml'),
+            operatorHashes
+          }));
+          NODE
+
           git diff --check
 
       - name: Verify candidate artifact classifications and upload root candidate
