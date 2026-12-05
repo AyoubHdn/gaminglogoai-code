@@ -24,6 +24,8 @@ jobs:
           --health-cmd "pg_isready -U ci_user -d gaminglogoai_ci"
           --health-interval 5s --health-timeout 5s --health-retries 20
     env:
+      APP_SHA: ab7ec2035aeae25655a248d158f9d3da604b07a7
+      WORKFLOW_SHA: ${{ github.sha }}
       NODE_ENV: test
       DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/gaminglogoai_ci
       GAMING_DB_SERVICE_TEST_DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/gaminglogoai_ci
@@ -47,9 +49,12 @@ jobs:
       CRON_SECRET: fixture-cron
       MYLEAD_SECURITY_KEY: fixture-mylead
       IPAPI_KEY: fixture-ipapi
-      NEXT_PUBLIC_STRIPE_KEY: pk_test_fixture
-      NEXT_PUBLIC_AWS_REGION_GAMING: us-east-1
-      NEXT_PUBLIC_S3_BUCKET_NAME_GAMING: gaminglogoai-fixture
+      NEXT_PUBLIC_STRIPE_KEY: ${{ secrets.STAGING_NEXT_PUBLIC_STRIPE_KEY }}
+      NEXT_PUBLIC_AWS_REGION_GAMING: ${{ secrets.STAGING_NEXT_PUBLIC_AWS_REGION_GAMING }}
+      NEXT_PUBLIC_S3_BUCKET_NAME_GAMING: ${{ secrets.STAGING_NEXT_PUBLIC_S3_BUCKET_NAME_GAMING }}
+      STAGING_NEXT_PUBLIC_STRIPE_KEY: ${{ secrets.STAGING_NEXT_PUBLIC_STRIPE_KEY }}
+      STAGING_NEXT_PUBLIC_AWS_REGION_GAMING: ${{ secrets.STAGING_NEXT_PUBLIC_AWS_REGION_GAMING }}
+      STAGING_NEXT_PUBLIC_S3_BUCKET_NAME_GAMING: ${{ secrets.STAGING_NEXT_PUBLIC_S3_BUCKET_NAME_GAMING }}
       AUTH_EXTERNAL_SYNC_MODE: disabled
       DB_AUTH_BACKEND: service
       DB_READS_BACKEND: service
@@ -75,6 +80,19 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git merge-base --is-ancestor 5b658bfef6919400254426077d520da5b3818481 HEAD
+
+      - name: Pin exact application source in detached mode
+        run: |
+          git fetch --no-tags origin "$APP_SHA" --depth=1
+          git checkout --detach "$APP_SHA"
+          test "$(git rev-parse HEAD)" = "$APP_SHA"
+          test -z "$(git status --porcelain)"
+
+      - name: Verify approved staging public inputs are present
+        run: |
+          test -n "$STAGING_NEXT_PUBLIC_STRIPE_KEY"
+          test -n "$STAGING_NEXT_PUBLIC_AWS_REGION_GAMING"
+          test -n "$STAGING_NEXT_PUBLIC_S3_BUCKET_NAME_GAMING"
 
       - name: Install application dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
@@ -165,10 +183,235 @@ jobs:
         env:
           NODE_ENV: production
 
+      - name: Verify compiled staging public inputs without printing values
+        run: |
+          STAGING_NEXT_PUBLIC_STRIPE_KEY="$STAGING_NEXT_PUBLIC_STRIPE_KEY" \
+          STAGING_NEXT_PUBLIC_AWS_REGION_GAMING="$STAGING_NEXT_PUBLIC_AWS_REGION_GAMING" \
+          STAGING_NEXT_PUBLIC_S3_BUCKET_NAME_GAMING="$STAGING_NEXT_PUBLIC_S3_BUCKET_NAME_GAMING" \
+          node --input-type=module <<'NODE'
+          import { readdir, readFile } from 'node:fs/promises';
+          import path from 'node:path';
+          const roots = ['.next', '.open-next'];
+          const values = [
+            process.env.STAGING_NEXT_PUBLIC_STRIPE_KEY,
+            process.env.STAGING_NEXT_PUBLIC_AWS_REGION_GAMING,
+            process.env.STAGING_NEXT_PUBLIC_S3_BUCKET_NAME_GAMING,
+          ];
+          async function walk(dir) {
+            const out = [];
+            for (const entry of await readdir(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) out.push(...await walk(full));
+              else if (entry.isFile()) out.push(full);
+            }
+            return out;
+          }
+          const files = (await Promise.all(roots.map(async (root) => {
+            try { return await walk(root); } catch { return []; }
+          }))).flat();
+          const haystack = [];
+          for (const file of files) {
+            const bytes = await readFile(file);
+            if (bytes.length <= 8 * 1024 * 1024) haystack.push(bytes.toString('utf8'));
+          }
+          const text = haystack.join('\n');
+          if (values.some((value) => typeof value !== 'string' || value.length === 0)) throw new Error('missing approved staging public input');
+          if (!values.every((value) => text.includes(value))) throw new Error('compiled bundle does not contain every approved staging public input');
+          console.log(JSON.stringify({ compiledPublicInputs: 'PASS', filesScanned: files.length }));
+          NODE
+
       - name: Root and DB Worker dry-runs
         run: |
           npx wrangler@4.148.0 deploy --dry-run --config wrangler.gaminglogoai-executor-staging.jsonc
           npx wrangler@4.148.0 deploy --dry-run --config workers/db/wrangler.jsonc
+
+      - name: Build DB, gateway, Lambda and root candidate packages
+        run: |
+          set -euo pipefail
+          rm -rf .ci-candidates
+          mkdir -p .ci-candidates/root .ci-candidates/db .ci-candidates/gateway .ci-candidates/lambda .ci-candidates/cloudformation .ci-candidates/operators
+
+          cp -R .open-next .ci-candidates/root/open-next
+          cp wrangler.gaminglogoai-executor-staging.jsonc .ci-candidates/root/wrangler.jsonc
+          printf '%s\n' 'generation-staging/' > .ci-candidates/root/output-prefix.txt
+
+          npx wrangler@4.148.0 deploy --dry-run --config workers/db/wrangler.jsonc --outdir .ci-candidates/db/bundle
+          cp workers/db/wrangler.jsonc .ci-candidates/db/wrangler.jsonc
+          cp workers/db/src/index.ts .ci-candidates/db/index.ts
+          grep -q 'icons.getOwnedCompletedIcon' workers/db/src/index.ts
+
+          cat > .ci-candidates/gateway/wrangler.jsonc <<'JSON'
+          {
+            "$schema": "https://unpkg.com/wrangler@4.148.0/config-schema.json",
+            "account_id": "29d5671996cfe92470361986eda7b679",
+            "name": "gaminglogoai-generation-gateway-staging",
+            "main": "../../workers/generation-executor-gateway/src/index.ts",
+            "compatibility_date": "2026-11-19",
+            "workers_dev": false,
+            "preview_urls": false,
+            "vars": {
+              "GENERATION_EXECUTION_SCOPE": "gaminglogoai-staging",
+              "AWS_REGION": "us-east-1",
+              "GENERATION_LAMBDA_FUNCTION_URL": "https://zhxggeugdkk24vzdy6rzippq740lmozu.lambda-url.us-east-1.on.aws/"
+            }
+          }
+          JSON
+          npx wrangler@4.148.0 deploy --dry-run --config .ci-candidates/gateway/wrangler.jsonc --outdir .ci-candidates/gateway/bundle
+          cp workers/generation-executor-gateway/src/index.ts .ci-candidates/gateway/index.ts
+          grep -q 'sign-image' workers/generation-executor-gateway/src/index.ts
+
+          EXPECTED_SOURCE_SHA="$APP_SHA" node scripts/build-generation-executor-deployable.mjs > .ci-candidates/lambda/build-output.json
+          LAMBDA_ZIP=$(node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          const value = JSON.parse(await readFile('.ci-candidates/lambda/build-output.json', 'utf8'));
+          if (value.sourceSha !== process.env.APP_SHA || value.fixtureOnly !== false || value.credentialScan !== 'PASS') throw new Error('invalid Lambda build output');
+          process.stdout.write(value.zip);
+          NODE
+          )
+          cp "$LAMBDA_ZIP" .ci-candidates/lambda/gaminglogoai-generation-staging.zip
+          cp ".codex-tmp-tests/generation-executor-staging-deployable-$APP_SHA/build-provenance.json" .ci-candidates/lambda/build-provenance.json
+          cp workers/generation-executor/template.yaml .ci-candidates/cloudformation/executor-staging-template.yaml
+          cat > .ci-candidates/cloudformation/change-set-allowlist.json <<'JSON'
+          {
+            "stackName": "gaminglogoai-generation-staging",
+            "preserveLambdaVersion": 2,
+            "allowedChanges": [
+              {"logicalId":"GenerationExecutor","action":"Modify","details":["Code"]},
+              {"logicalId":"GenerationExecutorVersion","action":"Add"},
+              {"logicalId":"GenerationExecutorAlias","action":"Modify","details":["FunctionVersion"]}
+            ],
+            "iam": {"addedAction":"s3:GetObject","resource":"arn:aws:s3:::gaminglogoai-generation-staging-333938648577/generation-staging/*","preservePutObjectPrefix":true,"wildcardBucketAccess":false}
+          }
+          JSON
+          python -m pip install --disable-pip-version-check --no-input 'cfn-lint==1.61.0'
+          cfn-lint .ci-candidates/cloudformation/executor-staging-template.yaml
+
+          cat > .ci-candidates/operators/README.md <<'MD'
+          These PowerShell 5.1 operators are review-only, default read-only plans.
+          Each has a unique confirmation string and durable receipt layout. Execution
+          is intentionally blocked in this candidate until fresh provider inventory,
+          resource-version guards, and an independently approved mutation window exist.
+          MD
+          for item in \
+            'A|gaminglogoai-db-worker-staging-rollout.ps1|CREATE_GAMINGLOGOAI_STAGING_DB_WORKER|DB Worker version upload, compatibility probe, then promotion' \
+            'B|gaminglogoai-lambda-staging-change-set.ps1|EXECUTE_GAMINGLOGOAI_STAGING_LAMBDA_CHANGESET|Lambda artifact upload and reviewed CloudFormation change set' \
+            'C|gaminglogoai-gateway-staging-rollout.ps1|DEPLOY_GAMINGLOGOAI_STAGING_GATEWAY|Gateway version upload at 0%, signing probe, then promotion' \
+            'D|gaminglogoai-root-staging-rollout.ps1|DEPLOY_GAMINGLOGOAI_STAGING_ROOT|Root version upload at 0%, override tests, then promotion'; do
+            IFS='|' read -r phase file confirmation description <<< "$item"
+            cat > ".ci-candidates/operators/$file" <<PS1
+          [CmdletBinding()]
+          param([switch]\$Execute,[string]\$Confirmation,[string]\$ReceiptRoot = (Join-Path \$PSScriptRoot 'receipts'))
+          \$ErrorActionPreference = 'Stop'
+          \$ExpectedApplicationSha = '$APP_SHA'
+          \$ExpectedConfirmation = '$confirmation'
+          \$Phase = '$phase'
+          \$Description = '$description'
+          \$MutationAttempted = \$false
+          New-Item -ItemType Directory -Force -Path \$ReceiptRoot | Out-Null
+          \$receipt = Join-Path \$ReceiptRoot (\"\$Phase-\" + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '.json')
+          \$state = [ordered]@{ phase=\$Phase; description=\$Description; applicationSha=\$ExpectedApplicationSha; execute=\$Execute.IsPresent; mutationAttempted=\$false; status='PREFLIGHT' }
+          \$utf8NoBom = New-Object System.Text.UTF8Encoding(\$false)
+          [IO.File]::WriteAllText(\$receipt, (\$state | ConvertTo-Json -Depth 4) + [Environment]::NewLine, \$utf8NoBom)
+          Write-Output (\"RECEIPT_PATH=\" + \$receipt)
+          if (-not \$Execute) { Write-Output ((\$state | ConvertTo-Json -Compress)); exit 0 }
+          if (\$Confirmation -cne \$ExpectedConfirmation) { throw 'Exact confirmation required.' }
+          throw 'Execution is intentionally disabled in this review-only candidate; reconcile fresh state and use a separately approved operator.'
+          PS1
+          done
+
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
+          import path from 'node:path';
+          import { execFile } from 'node:child_process';
+          import { promisify } from 'node:util';
+          const exec = promisify(execFile);
+          const root = '.ci-candidates';
+          const candidates = [
+            { key:'root', dir:'root', config:'root/wrangler.jsonc', deployable:true, fixtureOnly:false, checks:['private-image-delivery-endpoint','DB_SERVICE','GENERATION_EXECUTOR','service-community-closed'] },
+            { key:'db', dir:'db', config:'db/wrangler.jsonc', deployable:true, fixtureOnly:false, checks:['icons.getOwnedCompletedIcon','generation-staging/'] },
+            { key:'gateway', dir:'gateway', config:'gateway/wrangler.jsonc', deployable:true, fixtureOnly:false, checks:['sign-image','workers_dev=false','preview_urls=false','no-routes-or-domains'] },
+            { key:'lambda', dir:'lambda', config:null, deployable:true, fixtureOnly:false, checks:['nodejs22.x','x86_64','handler.handler','sharp','network-disabled-runtime-smoke'] },
+          ];
+          const sha = async (file) => createHash('sha256').update(await readFile(file)).digest('hex');
+          const walk = async (dir, prefix='') => {
+            const out=[];
+            for (const entry of await readdir(dir,{withFileTypes:true})) {
+              const rel=path.posix.join(prefix,entry.name), full=path.join(dir,entry.name);
+              if (entry.isSymbolicLink()) throw new Error('symlink rejected: '+rel);
+              if (entry.isDirectory()) out.push(...await walk(full,rel)); else if (entry.isFile()) out.push({rel,full});
+            }
+            return out;
+          };
+          for (const candidate of candidates) {
+            const dir=path.join(root,candidate.dir);
+            const files=await walk(dir);
+            const manifest={};
+            for (const file of files) manifest[file.rel]={bytes:(await stat(file.full)).size,sha256:await sha(file.full)};
+            const manifestText=JSON.stringify(manifest,null,2)+'\n';
+            await writeFile(path.join(dir,'candidate-manifest.json'),manifestText);
+            const provenance={schemaVersion:1,candidate:candidate.key,applicationSha:process.env.APP_SHA,workflowSha:process.env.WORKFLOW_SHA,ciRunId:process.env.GITHUB_RUN_ID,deployable:candidate.deployable,fixtureOnly:candidate.fixtureOnly,configSha256:candidate.config?await sha(path.join(root,candidate.config)):null,manifestSha256:createHash('sha256').update(manifestText).digest('hex'),checks:candidate.checks,liveResourceChanges:false,cloudExecution:'UNVERIFIED'};
+            await writeFile(path.join(dir,'build-provenance.json'),JSON.stringify(provenance,null,2)+'\n');
+            const zip=path.join(root,`${candidate.key}-candidate.zip`);
+            await exec('zip',['-q','-r','-9',zip,'.'],{cwd:dir});
+            const artifactSha=await sha(zip);
+            await writeFile(path.join(root,`${candidate.key}-summary.json`),JSON.stringify({...provenance,artifactSha256:artifactSha,artifactPath:path.basename(zip)},null,2)+'\n');
+          }
+          NODE
+
+          git diff --check
+
+      - name: Verify candidate artifact classifications and upload root candidate
+        id: upload-root-candidate
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          for (const key of ['root','db','gateway','lambda']) {
+            const summary = JSON.parse(await readFile(`.ci-candidates/${key}-summary.json`, 'utf8'));
+            if (summary.applicationSha !== process.env.APP_SHA || summary.workflowSha !== process.env.WORKFLOW_SHA || summary.deployable !== true || summary.fixtureOnly !== false || summary.liveResourceChanges !== false) throw new Error(`invalid ${key} candidate classification`);
+          }
+          NODE
+        env:
+          APP_SHA: ${{ env.APP_SHA }}
+          WORKFLOW_SHA: ${{ env.WORKFLOW_SHA }}
+
+      - name: Upload root OpenNext candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaminglogoai-staging-root-${{ env.APP_SHA }}-run-${{ github.run_id }}
+          path: |
+            .ci-candidates/root-candidate.zip
+            .ci-candidates/root-summary.json
+          if-no-files-found: error
+
+      - name: Upload DB Worker candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaminglogoai-staging-db-${{ env.APP_SHA }}-run-${{ github.run_id }}
+          path: |
+            .ci-candidates/db-candidate.zip
+            .ci-candidates/db-summary.json
+          if-no-files-found: error
+
+      - name: Upload generation gateway candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaminglogoai-staging-gateway-${{ env.APP_SHA }}-run-${{ github.run_id }}
+          path: |
+            .ci-candidates/gateway-candidate.zip
+            .ci-candidates/gateway-summary.json
+          if-no-files-found: error
+
+      - name: Upload Lambda and guarded rollout package
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaminglogoai-staging-lambda-${{ env.APP_SHA }}-run-${{ github.run_id }}
+          path: |
+            .ci-candidates/lambda-candidate.zip
+            .ci-candidates/lambda-summary.json
+            .ci-candidates/cloudformation/**
+            .ci-candidates/operators/**
+          if-no-files-found: error
 
       - name: Configuration and diff checks
         run: |
@@ -185,7 +428,8 @@ jobs:
           await writeFile('review-only/provenance.json', JSON.stringify({
             reviewOnly: true,
             deployable: false,
-            sourceSha: process.env.GITHUB_SHA,
+            applicationSha: process.env.APP_SHA,
+            workflowSha: process.env.WORKFLOW_SHA,
             baseSha: '5b658bfef6919400254426077d520da5b3818481',
             liveResourcesChanged: false,
             secretValuesIncluded: false,
