@@ -102,15 +102,24 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: DB and image-delivery integration tests
-        run: >-
-          node --experimental-strip-types --experimental-loader ./scripts/resolve-src-alias-loader.mjs
-          --test --test-concurrency=1
-          src/server/__tests__/dbService.test.ts
-          src/server/__tests__/dbService.remote.test.ts
-          src/server/__tests__/generationImage.test.ts
-          src/server/generation/imageDelivery.test.ts
-          workers/db/src/index.test.ts
-          workers/db/src/remote.integration.test.ts
+        run: |
+          set -o pipefail
+          node --experimental-strip-types --experimental-loader ./scripts/resolve-src-alias-loader.mjs \
+            --test --test-concurrency=1 \
+            src/server/__tests__/dbService.test.ts \
+            src/server/__tests__/dbService.remote.test.ts \
+            src/server/__tests__/generationImage.test.ts \
+            src/server/generation/imageDelivery.test.ts \
+            workers/db/src/index.test.ts \
+            workers/db/src/remote.integration.test.ts 2>&1 | tee db-image-delivery-tests.log
+
+      - name: Upload DB/image test transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaminglogoai-private-image-delivery-test-transcript
+          path: db-image-delivery-tests.log
+          if-no-files-found: error
 
       - name: Protected generation regression
         run: >-
