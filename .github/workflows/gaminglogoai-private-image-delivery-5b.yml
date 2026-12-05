@@ -367,7 +367,7 @@ jobs:
             await writeFile(path.join(dir,'candidate-manifest.json'),manifestText);
             const provenance={schemaVersion:1,candidate:candidate.key,applicationSha:process.env.APP_SHA,workflowSha:process.env.WORKFLOW_SHA,ciRunId:process.env.GITHUB_RUN_ID,deployable:candidate.deployable,fixtureOnly:candidate.fixtureOnly,configSha256:candidate.config?await sha(path.join(root,candidate.config)):null,manifestSha256:createHash('sha256').update(manifestText).digest('hex'),checks:candidate.checks,liveResourceChanges:false,cloudExecution:'UNVERIFIED'};
             await writeFile(path.join(dir,'build-provenance.json'),JSON.stringify(provenance,null,2)+'\n');
-            const zip=path.join(root,`${candidate.key}-candidate.zip`);
+            const zip=path.resolve(root,`${candidate.key}-candidate.zip`);
             await exec('zip',['-q','-r','-9',zip,'.'],{cwd:dir});
             const artifactSha=await sha(zip);
             await writeFile(path.join(root,`${candidate.key}-summary.json`),JSON.stringify({...provenance,artifactSha256:artifactSha,artifactPath:path.basename(zip)},null,2)+'\n');
