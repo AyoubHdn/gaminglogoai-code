@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "evidence": [
+    {
+      "resource": "gaminglogoai-cloudflare-staging",
+      "versionId": "a1bddeec-7087-4291-ad90-1ffd357bf3eb",
+      "sourceSha": "6e378445a343cf0fba5d82e5e6724452df76f5c3",
+      "evidenceType": "preserved-completed-deployment-receipt",
+      "evidencePath": "gaminglogoai-staging-auth-bootstrap-6e/.prepared/20261115T185124562Z-a311f312-9664-425f-a324-b6e76db8ccc4/receipt.jsonl",
+      "evidenceSha256": "f5b9f6a703aba159460d1cfae23fccad73b5399b515975c59896172242dd4874",
+      "correlation": "completed receipt identity record names the worker, version, source SHA, and artifact provenance"
+    },
+    {
+      "resource": "gaminglogoai-db-staging",
+      "versionId": "e295ca16-81e3-4714-a7ee-8459160818a0",
+      "sourceSha": "d891ed384e4e0e1ab071bde073f7dfcf93034a2d",
+      "evidenceType": "preserved-deployment-receipt-and-runtime-probe",
+      "evidencePath": "gaminglogoai-generation-db-staging-20261116T125212Z-4284c2b5473b42e6ab59a1a1717ee7df/receipt.json",
+      "evidenceSha256": "118feae88634bc465a9616de56671e23b8a59e672d2907dd31bff2970fca2cc9",
+      "runtimeProbePath": "gaminglogoai-generation-db-staging-20261116T125212Z-4284c2b5473b42e6ab59a1a1717ee7df/probe-resume-20261116T140510Z-9c502bc60a054a5ab97183dbbf01446d.json",
+      "runtimeProbeSha256": "183d3cec97da3de5333fef86a0a2e2a9011e510daeab869dccc383434951ba6f",
+      "correlation": "receipt and completed remote probe agree on worker, version, and source SHA"
+    }
+  ],
+  "activeRootMapping": "PROVEN",
+  "deployedDbMapping": "PROVEN",
+  "secretValuesIncluded": false,
+  "liveMutationPerformed": false
+}

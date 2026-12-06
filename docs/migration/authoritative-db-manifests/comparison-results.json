@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "evidenceModel": "AST/source-registry manifests only",
+  "activeRoot": {
+    "versionId": "a1bddeec-7087-4291-ad90-1ffd357bf3eb",
+    "sourceSha": "6e378445a343cf0fba5d82e5e6724452df76f5c3",
+    "manifestSha256": "7464775afd38c6c8952c32ddaff693f6e84ac79284e3c167e4e4572e5d298fae",
+    "operationCount": 20
+  },
+  "deployedDb": {
+    "versionId": "e295ca16-81e3-4714-a7ee-8459160818a0",
+    "sourceSha": "d891ed384e4e0e1ab071bde073f7dfcf93034a2d",
+    "manifestSha256": "69252fc74057789a2b202019886ea975839d4da1cc75289b266e7ff31c5e5d14",
+    "operationCount": 23
+  },
+  "futureRoot": {
+    "sourceSha": "ab7ec2035aeae25655a248d158f9d3da604b07a7",
+    "manifestSha256": "2dd4c0e7c6db45749f9e9f75223667ed9fd9ba406535729327b02e26dc89d489",
+    "operationCount": 24
+  },
+  "dbCandidate": {
+    "sourceSha": "ab7ec2035aeae25655a248d158f9d3da604b07a7",
+    "manifestSha256": "f52480cf26ddc7b65e38a410d035de64e5facb5e13d062287181961d20edb9dd",
+    "operationCount": 24
+  },
+  "comparisons": {
+    "A_activeRootRequirementsSubsetOfCandidate": "PASS",
+    "B_deployedDbOperationsPreservedByCandidate": "PASS",
+    "C_futureRootRequirementsSubsetOfCandidate": "PASS",
+    "authenticationOperationsA": "PASS",
+    "authenticationOperationsB": "PASS",
+    "authenticationOperationsC": "PASS",
+    "candidateOnlyInformational": [
+      "icons.getOwnedCompletedIcon",
+      "generation.reserveLogo",
+      "generation.completeLogo",
+      "generation.refundLogo"
+    ]
+  },
+  "activeRootMapping": "PROVEN_FROM_PRESERVED_RECEIPT",
+  "deployedDbMapping": "PROVEN_FROM_PRESERVED_RECEIPT_AND_RUNTIME_PROBE",
+  "secretValuesIncluded": false,
+  "liveMutationPerformed": false
+}

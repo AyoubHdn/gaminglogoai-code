@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "manifestVersion": 1,
+  "sourceSha": "d891ed384e4e0e1ab071bde073f7dfcf93034a2d",
+  "kind": "db-worker",
+  "registry": "workers/db.ReadOperation;workers/db.AuthOperation;workers/db.createDbRpcHandler.generation-dispatch",
+  "operations": [
+    "auth.createSession",
+    "auth.createUser",
+    "auth.createVerificationToken",
+    "auth.deleteSession",
+    "auth.deleteUser",
+    "auth.getSessionAndUser",
+    "auth.getUser",
+    "auth.getUserByAccount",
+    "auth.getUserByEmail",
+    "auth.getUserForMautic",
+    "auth.linkAccount",
+    "auth.unlinkAccount",
+    "auth.updateSession",
+    "auth.updateUser",
+    "auth.useVerificationToken",
+    "generation.completeLogo",
+    "generation.refundLogo",
+    "generation.reserveLogo",
+    "icons.getCommunityIcons",
+    "icons.getEmoteBases",
+    "icons.getSavedIcons",
+    "user.getCredits",
+    "user.getHasPurchasedCredits"
+  ],
+  "authenticationOperations": [
+    "auth.createSession",
+    "auth.createUser",
+    "auth.createVerificationToken",
+    "auth.deleteSession",
+    "auth.deleteUser",
+    "auth.getSessionAndUser",
+    "auth.getUser",
+    "auth.getUserByAccount",
+    "auth.getUserByEmail",
+    "auth.getUserForMautic",
+    "auth.linkAccount",
+    "auth.unlinkAccount",
+    "auth.updateSession",
+    "auth.updateUser",
+    "auth.useVerificationToken"
+  ],
+  "sourceInputHashes": {
+    "workers/db/src/auth.ts": "157bc1a6dec0f1edab9e1974430b7108ef29383a04b650b4ed094bdf8f57637d",
+    "workers/db/src/index.ts": "f5a790ea663664b10ecf35b0d92b9fafc6aec2c81ed28ccced866390cc6f41ae"
+  }
+}

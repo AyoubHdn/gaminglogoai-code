@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "manifestVersion": 1,
+  "sourceSha": "6e378445a343cf0fba5d82e5e6724452df76f5c3",
+  "kind": "root-db-service-client",
+  "registry": "GamingDbService.DbServiceOperation;GamingAuthDbService.remote-call-registry",
+  "operations": [
+    "auth.createSession",
+    "auth.createUser",
+    "auth.createVerificationToken",
+    "auth.deleteSession",
+    "auth.deleteUser",
+    "auth.getSessionAndUser",
+    "auth.getUser",
+    "auth.getUserByAccount",
+    "auth.getUserByEmail",
+    "auth.getUserForMautic",
+    "auth.linkAccount",
+    "auth.unlinkAccount",
+    "auth.updateSession",
+    "auth.updateUser",
+    "auth.useVerificationToken",
+    "icons.getCommunityIcons",
+    "icons.getEmoteBases",
+    "icons.getSavedIcons",
+    "user.getCredits",
+    "user.getHasPurchasedCredits"
+  ],
+  "authenticationOperations": [
+    "auth.createSession",
+    "auth.createUser",
+    "auth.createVerificationToken",
+    "auth.deleteSession",
+    "auth.deleteUser",
+    "auth.getSessionAndUser",
+    "auth.getUser",
+    "auth.getUserByAccount",
+    "auth.getUserByEmail",
+    "auth.getUserForMautic",
+    "auth.linkAccount",
+    "auth.unlinkAccount",
+    "auth.updateSession",
+    "auth.updateUser",
+    "auth.useVerificationToken"
+  ],
+  "sourceInputHashes": {
+    "src/server/authDbService.ts": "b6c4bdc9f7643669ae650bc45e7eff1ec5120032055cf19e6b2868747f8a5fa3",
+    "src/server/dbService.ts": "c623e160277d8d84f4b1eb4c70049d82c0b1370ab8b015a39eef74c849386a73"
+  }
+}

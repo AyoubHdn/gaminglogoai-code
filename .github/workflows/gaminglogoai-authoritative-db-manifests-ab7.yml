@@ -1,0 +1,271 @@
+name: GamingLogoAI authoritative DB operation manifests
+
+on:
+  push:
+    branches:
+      - staging/gaminglogoai-authoritative-db-manifests-ab7
+
+permissions:
+  contents: read
+
+env:
+  APP_SHA: ab7ec2035aeae25655a248d158f9d3da604b07a7
+  DEPLOYED_DB_SOURCE_SHA: d891ed384e4e0e1ab071bde073f7dfcf93034a2d
+  ACTIVE_ROOT_SOURCE_SHA: 6e378445a343cf0fba5d82e5e6724452df76f5c3
+  NODE_ENV: test
+  DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/gaminglogoai_ci
+  GAMING_DB_SERVICE_TEST_DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/gaminglogoai_ci
+  NEXTAUTH_SECRET: fixture-nextauth-secret
+  NEXTAUTH_URL: https://gaminglogoai-cloudflare-staging.invalid
+  HOST_NAME: https://gaminglogoai-cloudflare-staging.invalid
+  GOOGLE_CLIENT_ID: fixture-google-client
+  GOOGLE_CLIENT_SECRET: fixture-google-secret
+  REPLICATE_API_TOKEN: fixture-replicate-token
+  MOCK_REPLICATE: "true"
+  AUTH_EXTERNAL_SYNC_MODE: disabled
+  DB_AUTH_BACKEND: service
+  DB_READS_BACKEND: service
+  DB_GENERATION_BACKEND: service
+  GENERATION_EXECUTION_BACKEND: service
+  GENERATION_EXECUTION_SCOPE: gaminglogoai-staging
+  GENERATION_OUTPUT_PREFIX: generation-staging/
+  CLOUDFLARE_READ_ONLY_MODE: "false"
+  GENERATION_EXECUTOR_HMAC_SECRET: fixture-generation-hmac
+  NEXT_PUBLIC_STRIPE_KEY: ${{ secrets.STAGING_NEXT_PUBLIC_STRIPE_KEY }}
+  NEXT_PUBLIC_AWS_REGION_GAMING: ${{ secrets.STAGING_NEXT_PUBLIC_AWS_REGION_GAMING }}
+  NEXT_PUBLIC_S3_BUCKET_NAME_GAMING: ${{ secrets.STAGING_NEXT_PUBLIC_S3_BUCKET_NAME_GAMING }}
+  STAGING_NEXT_PUBLIC_STRIPE_KEY: ${{ secrets.STAGING_NEXT_PUBLIC_STRIPE_KEY }}
+  STAGING_NEXT_PUBLIC_AWS_REGION_GAMING: ${{ secrets.STAGING_NEXT_PUBLIC_AWS_REGION_GAMING }}
+  STAGING_NEXT_PUBLIC_S3_BUCKET_NAME_GAMING: ${{ secrets.STAGING_NEXT_PUBLIC_S3_BUCKET_NAME_GAMING }}
+
+jobs:
+  validate-and-package:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: gaminglogoai_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_user -d gaminglogoai_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify source pins and unchanged application inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git cat-file -e "$APP_SHA^{commit}"
+          git cat-file -e "$DEPLOYED_DB_SOURCE_SHA^{commit}"
+          git cat-file -e "$ACTIVE_ROOT_SOURCE_SHA^{commit}"
+          git diff --quiet "$APP_SHA" -- src/server workers/db
+
+      - name: Install application dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Install disposable PostgreSQL driver
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund postgres@3.4.7
+
+      - name: Guard disposable database and apply migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const url = new URL(process.env.DATABASE_URL);
+          if (url.protocol !== 'postgresql:' || url.hostname !== '127.0.0.1' || url.port !== '5432' || url.pathname !== '/gaminglogoai_ci' || url.search || url.hash) throw new Error('database target guard failed');
+          NODE
+          npx prisma migrate deploy
+
+      - name: Install DB Worker dependencies
+        working-directory: workers/db
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund
+
+      - name: Materialize exact source evidence trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf .ci-deployed-db .ci-active-root .ci-manifests
+          mkdir -p .ci-deployed-db .ci-active-root .ci-manifests
+          git archive "$DEPLOYED_DB_SOURCE_SHA" | tar -x -C .ci-deployed-db
+          git archive "$ACTIVE_ROOT_SOURCE_SHA" | tar -x -C .ci-active-root
+
+      - name: Generate authoritative manifests
+        run: |
+          DEPLOYED_DB_SOURCE_ROOT=.ci-deployed-db node scripts/test-authoritative-db-operation-manifests.mjs
+          node scripts/generate-authoritative-db-operation-manifests.mjs \
+            --app-root . \
+            --db-root . \
+            --app-sha "$APP_SHA" \
+            --db-sha "$APP_SHA" \
+            --deployed-db-root .ci-deployed-db \
+            --deployed-db-sha "$DEPLOYED_DB_SOURCE_SHA" \
+            --active-root .ci-active-root \
+            --active-root-sha "$ACTIVE_ROOT_SOURCE_SHA" \
+            --active-root-include-generation false \
+            --out-dir .ci-manifests
+
+      - name: Verify exact directional comparisons
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          const load = async (name) => JSON.parse(await readFile(`.ci-manifests/${name}`, 'utf8'));
+          const active = await load('active-root-required-operations.json');
+          const deployed = await load('deployed-db-provided-operations.json');
+          const future = await load('future-root-required-operations.json');
+          const candidate = await load('db-candidate-provided-operations.json');
+          const missing = (required, provided) => required.operations.filter((name) => !provided.operations.includes(name));
+          for (const [label, required, provided] of [['A', active, candidate], ['B', deployed, candidate], ['C', future, candidate]]) {
+            const absent = missing(required, provided);
+            if (absent.length) throw new Error(`${label} missing operations: ${absent.join(',')}`);
+          }
+          for (const [label, required, provided] of [['A-auth', active, candidate], ['B-auth', deployed, candidate], ['C-auth', future, candidate]]) {
+            const absent = required.authenticationOperations.filter((name) => !provided.authenticationOperations.includes(name));
+            if (absent.length) throw new Error(`${label} missing authentication operations: ${absent.join(',')}`);
+          }
+          console.log(JSON.stringify({ A: 'PASS', B: 'PASS', C: 'PASS', activeRootOperations: active.operations.length, deployedDbOperations: deployed.operations.length, futureRootOperations: future.operations.length, candidateDbOperations: candidate.operations.length }));
+          NODE
+
+      - name: Application and DB Worker typechecks
+        run: |
+          npx tsc --noEmit --allowImportingTsExtensions
+          npx tsc -p workers/db/tsconfig.json --noEmit
+
+      - name: Focused manifest and migration tests
+        run: |
+          node --test scripts/test-authoritative-db-operation-manifests.mjs
+          node --experimental-strip-types --experimental-loader ./scripts/resolve-src-alias-loader.mjs --test --test-concurrency=1 src/server/__tests__/dbService.test.ts src/server/__tests__/dbService.remote.test.ts workers/db/src/index.test.ts workers/db/src/remote.integration.test.ts
+
+      - name: Focused lint
+        run: npx eslint scripts/generate-authoritative-db-operation-manifests.mjs scripts/test-authoritative-db-operation-manifests.mjs src/server/dbService.ts src/server/authDbService.ts src/server/generation/dbService.ts workers/db/src/index.ts workers/db/src/auth.ts
+
+      - name: Next and OpenNext builds
+        env:
+          NODE_ENV: production
+        run: |
+          npm run build
+          npx opennextjs-cloudflare build
+
+      - name: Root and DB Worker dry-runs
+        run: |
+          npx wrangler@4.148.0 deploy --dry-run --config wrangler.gaminglogoai-executor-staging.jsonc --outdir .ci-root-runtime
+          npx wrangler@4.148.0 deploy --dry-run --config workers/db/wrangler.jsonc --outdir .ci-db-runtime
+
+      - name: Build four isolated candidate packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf .ci-candidates
+          mkdir -p .ci-candidates/root .ci-candidates/db .ci-candidates/gateway .ci-candidates/lambda
+          cp -a .open-next .ci-candidates/root/open-next
+          cp wrangler.gaminglogoai-executor-staging.jsonc .ci-candidates/root/wrangler.jsonc
+          cp .ci-manifests/future-root-required-operations.json .ci-candidates/root/
+          cp -a .ci-db-runtime .ci-candidates/db/bundle
+          cp workers/db/wrangler.jsonc .ci-candidates/db/wrangler.jsonc
+          cp .ci-manifests/db-candidate-provided-operations.json .ci-candidates/db/
+          cp workers/generation-executor-gateway/src/index.ts .ci-candidates/gateway/index.ts
+          cp workers/db/wrangler.jsonc .ci-candidates/db/worker-wrangler-source.jsonc
+          cat > .ci-candidates/gateway/wrangler.jsonc <<'JSON'
+          {
+            "account_id": "29d5671996cfe92470361986eda7b679",
+            "name": "gaminglogoai-generation-gateway-staging",
+            "main": "index.ts",
+            "compatibility_date": "2026-11-19",
+            "workers_dev": false,
+            "preview_urls": false,
+            "vars": {
+              "GENERATION_EXECUTION_SCOPE": "gaminglogoai-staging",
+              "AWS_REGION": "us-east-1",
+              "GENERATION_LAMBDA_FUNCTION_URL": "https://zhxggeugdkk24vzdy6rzippq740lmozu.lambda-url.us-east-1.on.aws/"
+            }
+          }
+          JSON
+          npx wrangler@4.148.0 deploy --dry-run --config .ci-candidates/gateway/wrangler.jsonc --outdir .ci-candidates/gateway/bundle
+          EXPECTED_SOURCE_SHA="$APP_SHA" node scripts/build-generation-executor-deployable.mjs > .ci-candidates/lambda/build-output.json
+          lambda_zip=$(node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          const lines=(await readFile('.ci-candidates/lambda/build-output.json','utf8')).trim().split(/\r?\n/);
+          const value=JSON.parse(lines.findLast((line)=>line.startsWith('{')) ?? '');
+          if(value.sourceSha!==process.env.APP_SHA || value.fixtureOnly!==false || value.credentialScan!=='PASS') throw new Error('Lambda candidate classification failed');
+          process.stdout.write(value.zip);
+          NODE
+          )
+          cp "$lambda_zip" .ci-candidates/lambda/gaminglogoai-generation-staging.zip
+          cp ".codex-tmp-tests/generation-executor-staging-deployable-$APP_SHA/build-provenance.json" .ci-candidates/lambda/
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
+          import path from 'node:path';
+          const sha=async(file)=>createHash('sha256').update(await readFile(file)).digest('hex');
+          const walk=async(dir,prefix='')=>{const out=[];for(const entry of await readdir(dir,{withFileTypes:true})){const rel=path.posix.join(prefix,entry.name),full=path.join(dir,entry.name);if(entry.isSymbolicLink())throw new Error(`symlink rejected: ${rel}`);if(entry.isDirectory())out.push(...await walk(full,rel));else if(entry.isFile())out.push({rel,full});}return out;};
+          const candidates=[['root','root','future-root-required-operations.json'],['db','db','db-candidate-provided-operations.json'],['gateway','gateway',null],['lambda','lambda',null]];
+          for(const [key,dir,manifestName] of candidates){const root=path.join('.ci-candidates',dir),files=await walk(root);const manifest={};for(const file of files)manifest[file.rel]={bytes:(await stat(file.full)).size,sha256:await sha(file.full)};await writeFile(path.join(root,'candidate-manifest.json'),JSON.stringify(manifest,null,2)+'\n');const provenance={schemaVersion:1,candidate:key,applicationSha:process.env.APP_SHA,workflowSha:process.env.GITHUB_SHA,ciRunId:process.env.GITHUB_RUN_ID,deployable:true,fixtureOnly:false,liveResourceChanges:false,cloudExecution:'UNVERIFIED',operationManifest:manifestName?JSON.parse(await readFile(path.join(root,manifestName),'utf8')):null,operationManifestSha256:manifestName?await sha(path.join(root,manifestName)):null};await writeFile(path.join(root,'build-provenance.json'),JSON.stringify(provenance,null,2)+'\n');}
+          NODE
+          for key in root db gateway lambda; do (cd ".ci-candidates/$key" && zip -q -r "../$key-candidate.zip" .); done
+
+      - name: Credential scan and candidate provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -RIn --binary-files=without-match -E 'fixture-generation-hmac|fixture-replicate-token|fixture-google-secret|fixture-stripe-secret|AWS_SECRET_ACCESS_KEY' .ci-candidates; then
+            echo 'candidate credential scan failed'
+            exit 1
+          fi
+          sha256sum .ci-candidates/*-candidate.zip .ci-manifests/*.json
+          git diff --check
+
+      - name: Upload root candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaminglogoai-staging-root-${{ env.APP_SHA }}-run-${{ github.run_id }}
+          path: |
+            .ci-candidates/root-candidate.zip
+            .ci-candidates/root/build-provenance.json
+            .ci-candidates/root/candidate-manifest.json
+          if-no-files-found: error
+
+      - name: Upload DB candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaminglogoai-staging-db-${{ env.APP_SHA }}-run-${{ github.run_id }}
+          path: |
+            .ci-candidates/db-candidate.zip
+            .ci-candidates/db/build-provenance.json
+            .ci-candidates/db/candidate-manifest.json
+          if-no-files-found: error
+
+      - name: Upload gateway candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaminglogoai-staging-gateway-${{ env.APP_SHA }}-run-${{ github.run_id }}
+          path: |
+            .ci-candidates/gateway-candidate.zip
+            .ci-candidates/gateway/build-provenance.json
+            .ci-candidates/gateway/candidate-manifest.json
+          if-no-files-found: error
+
+      - name: Upload Lambda candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaminglogoai-staging-lambda-${{ env.APP_SHA }}-run-${{ github.run_id }}
+          path: |
+            .ci-candidates/lambda-candidate.zip
+            .ci-candidates/lambda/build-provenance.json
+            .ci-candidates/lambda/candidate-manifest.json
+          if-no-files-found: error
