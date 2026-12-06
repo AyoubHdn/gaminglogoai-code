@@ -278,7 +278,7 @@ async function readRegistries(appRoot, dbRoot, appSha, dbSha, deployedDbRoot, de
       authenticationOperations: dbAuthOperations,
       inputs: dbInputs,
     }),
-    deployedDb: deployedParts
+    deployedDb: deployedParts && deployedInputs
       ? manifest({
           sourceSha: deployedDbSha ?? (() => { throw new Error("Missing deployed DB source SHA"); })(),
           kind: "db-worker",
