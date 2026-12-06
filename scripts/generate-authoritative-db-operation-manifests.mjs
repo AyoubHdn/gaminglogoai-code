@@ -108,7 +108,7 @@ function stringUnion(sourceFile, name) {
     : [alias.type];
   const values = members.map(literalText);
   if (values.some((value) => !value)) throw new Error(`Registry ${name} is not a string-literal union`);
-  return values.filter((value) => value !== undefined);
+  return values.filter((value) => typeof value === "string");
 }
 
 /** @param {TsSourceFile} sourceFile @param {string} name @returns {TsFunctionDeclaration} */
