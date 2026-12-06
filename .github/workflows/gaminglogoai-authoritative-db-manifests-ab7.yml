@@ -31,6 +31,19 @@ env:
   GENERATION_OUTPUT_PREFIX: generation-staging/
   CLOUDFLARE_READ_ONLY_MODE: "false"
   GENERATION_EXECUTOR_HMAC_SECRET: fixture-generation-hmac
+  SECRET_ACCESS_KEY: fixture-secret
+  ACCESS_KEY_ID: fixture-access
+  STRIPE_SECRET_KEY: fixture-stripe-secret
+  STRIPE_WEB_HOOK_SECRET: fixture-webhook-secret
+  PRICE_ID_STARTER: price_fixture_starter
+  PRICE_ID_PRO: price_fixture_pro
+  PRICE_ID_ELITE: price_fixture_elite
+  MAUTIC_BASE_URL: https://mautic.invalid
+  MAUTIC_USERNAME: fixture-mautic-user
+  MAUTIC_PASSWORD: fixture-mautic-password
+  CRON_SECRET: fixture-cron
+  MYLEAD_SECURITY_KEY: fixture-mylead
+  IPAPI_KEY: fixture-ipapi
   NEXT_PUBLIC_STRIPE_KEY: ${{ secrets.STAGING_NEXT_PUBLIC_STRIPE_KEY }}
   NEXT_PUBLIC_AWS_REGION_GAMING: ${{ secrets.STAGING_NEXT_PUBLIC_AWS_REGION_GAMING }}
   NEXT_PUBLIC_S3_BUCKET_NAME_GAMING: ${{ secrets.STAGING_NEXT_PUBLIC_S3_BUCKET_NAME_GAMING }}
