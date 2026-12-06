@@ -6,6 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { generateManifests } from "./generate-authoritative-db-operation-manifests.mjs";
 
+/** @typedef {{sourceSha: string, kind: string, operations: string[], authenticationOperations: string[]}} OperationManifestSummary */
+/** @typedef {{futureRoot: OperationManifestSummary, dbCandidate: OperationManifestSummary, deployedDb?: OperationManifestSummary, futurePath: string, candidatePath: string}} ManifestTestResult */
+
 const appRoot = process.cwd();
 const deployedDbRoot = process.env.DEPLOYED_DB_SOURCE_ROOT;
 if (!deployedDbRoot) throw new Error("DEPLOYED_DB_SOURCE_ROOT is required");
@@ -26,6 +29,7 @@ try {
   assert.equal(a.futureRoot.kind, "root-db-service-client");
   assert.equal(a.dbCandidate.kind, "db-worker");
   const deployed = await generateManifests({ appRoot, dbRoot: appRoot, appSha, dbSha: candidateDbSha, deployedDbRoot, deployedDbSha, outDir: first });
+  if (!deployed.deployedDb) throw new Error("Deployed DB manifest was not generated");
   assert.equal(deployed.deployedDb.sourceSha, deployedDbSha);
   assert.ok(deployed.deployedDb.operations.includes("generation.reserveLogo"));
   assert.ok(deployed.deployedDb.authenticationOperations.includes("auth.useVerificationToken"));
