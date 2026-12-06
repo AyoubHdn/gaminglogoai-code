@@ -7,11 +7,31 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const require = createRequire(path.join(process.cwd(), "package.json"));
+
+/** @type {typeof import("typescript")} */
 const ts = require("typescript");
 
 const EXACT_PROCEDURE = /^(?:user|icons|auth|generation)\.[A-Za-z][A-Za-z0-9]*$/;
 
+/**
+ * @typedef {import("typescript").Node} TsNode
+ * @typedef {import("typescript").SourceFile} TsSourceFile
+ * @typedef {import("typescript").TypeAliasDeclaration} TsTypeAliasDeclaration
+ * @typedef {import("typescript").FunctionDeclaration} TsFunctionDeclaration
+ * @typedef {{relativePath: string, bytes: Buffer, text: string, sourceFile: TsSourceFile}} SourceInput
+ * @typedef {Record<string, string>} CliArguments
+ * @typedef {Record<string, string[]>} OperationRegistries
+ * @typedef {"root-db-service-client" | "db-worker"} ManifestKind
+ * @typedef {{schemaVersion: 1, manifestVersion: 1, sourceSha: string, kind: ManifestKind, registry: string, operations: string[], authenticationOperations: string[], sourceInputHashes: Record<string, string>}} OperationManifest
+ * @typedef {{inputs: SourceInput[], parts: OperationRegistries, operations: string[], authenticationOperations: string[]}} AppRegistry
+ * @typedef {{appRoot: string, dbRoot: string, appSha: string, dbSha: string, outDir: string, deployedDbRoot?: string, deployedDbSha?: string, activeRoot?: string, activeRootSha?: string, activeRootIncludeGeneration?: boolean}} ManifestOptions
+ * @typedef {{futureRoot: OperationManifest, dbCandidate: OperationManifest, deployedDb?: OperationManifest, registries: {appParts: OperationRegistries, dbParts: OperationRegistries, deployedParts?: OperationRegistries}}} RegistryResult
+ * @typedef {RegistryResult & {futurePath: string, candidatePath: string, deployedPath?: string, activeRootPath?: string, activeRootManifest?: OperationManifest}} ManifestResult
+ */
+
+/** @param {string[]} argv @returns {CliArguments} */
 function parseArgs(argv) {
+  /** @type {CliArguments} */
   const result = {};
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index];
@@ -25,16 +45,25 @@ function parseArgs(argv) {
   return result;
 }
 
-function requireArgument(args, name) {
+/** @param {CliArguments} args @param {string} name @returns {string} */
+function requireValue(args, name) {
   const value = args[name];
   if (!value) throw new Error(`Missing --${name}`);
+  return value;
+}
+
+/** @param {CliArguments} args @param {string} name @returns {string} */
+function requireArgument(args, name) {
+  const value = requireValue(args, name);
   return path.resolve(value);
 }
 
+/** @param {Buffer} bytes @returns {string} */
 function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+/** @param {string} root @param {string} relativePath @returns {Promise<SourceInput>} */
 async function loadSource(root, relativePath) {
   const absolutePath = path.join(root, relativePath);
   const bytes = await readFile(absolutePath);
@@ -49,6 +78,7 @@ async function loadSource(root, relativePath) {
   return { relativePath, bytes, text, sourceFile };
 }
 
+/** @param {TsNode} node @returns {string | undefined} */
 function literalText(node) {
   if (ts.isLiteralTypeNode(node)) return literalText(node.literal);
   return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
@@ -56,8 +86,11 @@ function literalText(node) {
     : undefined;
 }
 
+/** @param {TsSourceFile} sourceFile @param {string} name @returns {TsTypeAliasDeclaration} */
 function findTypeAlias(sourceFile, name) {
+  /** @type {TsTypeAliasDeclaration | undefined} */
   let found;
+  /** @param {TsNode} node */
   function visit(node) {
     if (ts.isTypeAliasDeclaration(node) && node.name.text === name) found = node;
     ts.forEachChild(node, visit);
@@ -67,6 +100,7 @@ function findTypeAlias(sourceFile, name) {
   return found;
 }
 
+/** @param {TsSourceFile} sourceFile @param {string} name @returns {string[]} */
 function stringUnion(sourceFile, name) {
   const alias = findTypeAlias(sourceFile, name);
   const members = alias.type.kind === ts.SyntaxKind.UnionType
@@ -74,11 +108,14 @@ function stringUnion(sourceFile, name) {
     : [alias.type];
   const values = members.map(literalText);
   if (values.some((value) => !value)) throw new Error(`Registry ${name} is not a string-literal union`);
-  return values;
+  return values.filter((value) => value !== undefined);
 }
 
+/** @param {TsSourceFile} sourceFile @param {string} name @returns {TsFunctionDeclaration} */
 function findFunction(sourceFile, name) {
+  /** @type {TsFunctionDeclaration | undefined} */
   let found;
+  /** @param {TsNode} node */
   function visit(node) {
     if (ts.isFunctionDeclaration(node) && node.name?.text === name) found = node;
     ts.forEachChild(node, visit);
@@ -88,9 +125,13 @@ function findFunction(sourceFile, name) {
   return found;
 }
 
+/** @param {TsSourceFile} sourceFile @param {string} functionName @param {(value: string) => boolean} predicate @returns {string[]} */
 function stringLiteralsInFunction(sourceFile, functionName, predicate) {
   const functionNode = findFunction(sourceFile, functionName);
+  if (!functionNode.body) throw new Error(`Registry function ${functionName} has no body`);
+  /** @type {string[]} */
   const values = [];
+  /** @param {TsNode} node */
   function visit(node) {
     const value = literalText(node);
     if (value && predicate(value)) values.push(value);
@@ -100,8 +141,9 @@ function stringLiteralsInFunction(sourceFile, functionName, predicate) {
   return values;
 }
 
+/** @param {string[]} values @param {string} label @returns {string[]} */
 function uniqueSorted(values, label) {
-  const normalized = values.map(String);
+  const normalized = [...values];
   if (normalized.some((value) => !EXACT_PROCEDURE.test(value))) {
     throw new Error(`${label} contains a non-procedure name`);
   }
@@ -110,6 +152,7 @@ function uniqueSorted(values, label) {
   return [...normalized].sort();
 }
 
+/** @param {OperationRegistries} parts @returns {void} */
 function assertDisjointRegistryParts(parts) {
   const seen = new Map();
   for (const [registry, names] of Object.entries(parts)) {
@@ -123,6 +166,7 @@ function assertDisjointRegistryParts(parts) {
   }
 }
 
+/** @param {{sourceSha: string, kind: ManifestKind, registry: string, operations: string[], authenticationOperations: string[], inputs: SourceInput[]}} value @returns {OperationManifest} */
 function manifest({ sourceSha, kind, registry, operations, authenticationOperations, inputs }) {
   return {
     schemaVersion: 1,
@@ -138,53 +182,56 @@ function manifest({ sourceSha, kind, registry, operations, authenticationOperati
   };
 }
 
+/** @param {string} outputDir @param {string} name @param {OperationManifest} value @returns {Promise<string>} */
 async function writeManifest(outputDir, name, value) {
   const target = path.join(outputDir, name);
   await writeFile(target, `${JSON.stringify(value, null, 2)}\n`, "utf8");
   return target;
 }
 
+/** @param {string} appRoot @param {boolean} includeGeneration @returns {Promise<AppRegistry>} */
 async function readAppRegistry(appRoot, includeGeneration) {
-  const inputs = [
-    await loadSource(appRoot, "src/server/dbService.ts"),
-    await loadSource(appRoot, "src/server/authDbService.ts"),
-  ];
-  if (includeGeneration) inputs.push(await loadSource(appRoot, "src/server/generation/dbService.ts"));
+  const dbInput = await loadSource(appRoot, "src/server/dbService.ts");
+  const authInput = await loadSource(appRoot, "src/server/authDbService.ts");
+  /** @type {SourceInput[]} */
+  const inputs = [dbInput, authInput];
+  /** @type {OperationRegistries} */
   const parts = {
-    "GamingDbService.DbServiceOperation": uniqueSorted(stringUnion(inputs[0].sourceFile, "DbServiceOperation"), "DbServiceOperation"),
-    "GamingAuthDbService.remote-call-registry": uniqueSorted(stringLiteralsInFunction(inputs[1].sourceFile, "createRemoteGamingAuthDbService", (value) => value.startsWith("auth.")), "GamingAuthDbService"),
+    "GamingDbService.DbServiceOperation": uniqueSorted(stringUnion(dbInput.sourceFile, "DbServiceOperation"), "DbServiceOperation"),
+    "GamingAuthDbService.remote-call-registry": uniqueSorted(stringLiteralsInFunction(authInput.sourceFile, "createRemoteGamingAuthDbService", (value) => value.startsWith("auth.")), "GamingAuthDbService"),
   };
   if (includeGeneration) {
-    parts["GenerationDbService.remote-call-registry"] = uniqueSorted(stringLiteralsInFunction(inputs[2].sourceFile, "createRemoteGenerationDbService", (value) => value.startsWith("generation.")), "GenerationDbService");
+    const generationInput = await loadSource(appRoot, "src/server/generation/dbService.ts");
+    inputs.push(generationInput);
+    parts["GenerationDbService.remote-call-registry"] = uniqueSorted(stringLiteralsInFunction(generationInput.sourceFile, "createRemoteGenerationDbService", (value) => value.startsWith("generation.")), "GenerationDbService");
   }
   assertDisjointRegistryParts(parts);
   const authenticationOperations = parts["GamingAuthDbService.remote-call-registry"];
+  if (!authenticationOperations) throw new Error("Missing authentication registry");
   return { inputs, parts, operations: Object.values(parts).flat(), authenticationOperations };
 }
 
+/** @param {string} appRoot @param {string} dbRoot @param {string} appSha @param {string} dbSha @param {string | undefined} deployedDbRoot @param {string | undefined} deployedDbSha @returns {Promise<RegistryResult>} */
 async function readRegistries(appRoot, dbRoot, appSha, dbSha, deployedDbRoot, deployedDbSha) {
   const appRegistry = await readAppRegistry(appRoot, true);
   const appInputs = appRegistry.inputs;
-  const dbInputs = await Promise.all([
-    loadSource(dbRoot, "workers/db/src/index.ts"),
-    loadSource(dbRoot, "workers/db/src/auth.ts"),
-  ]);
-  const deployedInputs = deployedDbRoot
-    ? await Promise.all([
-        loadSource(deployedDbRoot, "workers/db/src/index.ts"),
-        loadSource(deployedDbRoot, "workers/db/src/auth.ts"),
-      ])
-    : undefined;
+  const dbIndexInput = await loadSource(dbRoot, "workers/db/src/index.ts");
+  const dbAuthInput = await loadSource(dbRoot, "workers/db/src/auth.ts");
+  const dbInputs = [dbIndexInput, dbAuthInput];
+  const deployedIndexInput = deployedDbRoot ? await loadSource(deployedDbRoot, "workers/db/src/index.ts") : undefined;
+  const deployedAuthInput = deployedDbRoot ? await loadSource(deployedDbRoot, "workers/db/src/auth.ts") : undefined;
+  const deployedInputs = deployedIndexInput && deployedAuthInput ? [deployedIndexInput, deployedAuthInput] : undefined;
 
-  const dbRead = stringUnion(dbInputs[0].sourceFile, "ReadOperation");
-  const dbAuth = stringUnion(dbInputs[1].sourceFile, "AuthOperation");
+  const dbRead = stringUnion(dbIndexInput.sourceFile, "ReadOperation");
+  const dbAuth = stringUnion(dbAuthInput.sourceFile, "AuthOperation");
   const dbGeneration = stringLiteralsInFunction(
-    dbInputs[0].sourceFile,
+    dbIndexInput.sourceFile,
     "createDbRpcHandler",
     (value) => value.startsWith("generation."),
   );
 
   const appParts = appRegistry.parts;
+  /** @type {OperationRegistries} */
   const dbParts = {
     "workers/db.ReadOperation": uniqueSorted(dbRead, "ReadOperation"),
     "workers/db.AuthOperation": uniqueSorted(dbAuth, "AuthOperation"),
@@ -194,15 +241,16 @@ async function readRegistries(appRoot, dbRoot, appSha, dbSha, deployedDbRoot, de
   assertDisjointRegistryParts(dbParts);
   const deployedParts = deployedInputs
     ? {
-        "workers/db.ReadOperation": uniqueSorted(stringUnion(deployedInputs[0].sourceFile, "ReadOperation"), "deployed ReadOperation"),
-        "workers/db.AuthOperation": uniqueSorted(stringUnion(deployedInputs[1].sourceFile, "AuthOperation"), "deployed AuthOperation"),
-        "workers/db.createDbRpcHandler.generation-dispatch": uniqueSorted([...new Set(stringLiteralsInFunction(deployedInputs[0].sourceFile, "createDbRpcHandler", (value) => value.startsWith("generation.")))], "deployed generation-dispatch"),
+        "workers/db.ReadOperation": uniqueSorted(stringUnion(deployedIndexInput.sourceFile, "ReadOperation"), "deployed ReadOperation"),
+        "workers/db.AuthOperation": uniqueSorted(stringUnion(deployedAuthInput.sourceFile, "AuthOperation"), "deployed AuthOperation"),
+        "workers/db.createDbRpcHandler.generation-dispatch": uniqueSorted([...new Set(stringLiteralsInFunction(deployedIndexInput.sourceFile, "createDbRpcHandler", (value) => value.startsWith("generation.")))], "deployed generation-dispatch"),
       }
     : undefined;
   if (deployedParts) assertDisjointRegistryParts(deployedParts);
 
   const dbOperations = Object.values(dbParts).flat();
   const dbAuthOperations = dbParts["workers/db.AuthOperation"];
+  if (!dbAuthOperations) throw new Error("Missing DB authentication registry");
 
   return {
     futureRoot: manifest({
@@ -223,7 +271,7 @@ async function readRegistries(appRoot, dbRoot, appSha, dbSha, deployedDbRoot, de
     }),
     deployedDb: deployedParts
       ? manifest({
-          sourceSha: deployedDbSha,
+          sourceSha: deployedDbSha ?? (() => { throw new Error("Missing deployed DB source SHA"); })(),
           kind: "db-worker",
           registry: Object.keys(deployedParts).join(";"),
           operations: Object.values(deployedParts).flat(),
@@ -235,6 +283,7 @@ async function readRegistries(appRoot, dbRoot, appSha, dbSha, deployedDbRoot, de
   };
 }
 
+/** @param {unknown} value @param {string} label @returns {asserts value is OperationManifest} */
 function assertManifest(value, label) {
   if (!value || value.schemaVersion !== 1 || value.manifestVersion !== 1) throw new Error(`${label}: schema version`);
   if (typeof value.sourceSha !== "string" || !/^[0-9a-f]{40}$/.test(value.sourceSha)) throw new Error(`${label}: source SHA`);
@@ -245,6 +294,7 @@ function assertManifest(value, label) {
   if (!value.sourceInputHashes || typeof value.sourceInputHashes !== "object" || Array.isArray(value.sourceInputHashes)) throw new Error(`${label}: source input hashes`);
 }
 
+/** @param {ManifestOptions} options @returns {Promise<ManifestResult>} */
 export async function generateManifests(options) {
   const result = await readRegistries(
     options.appRoot,
@@ -283,13 +333,13 @@ export async function generateManifests(options) {
   return { ...result, futurePath, candidatePath, deployedPath, activeRootPath, activeRootManifest };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = parseArgs(process.argv.slice(2));
   const result = await generateManifests({
     appRoot: requireArgument(args, "app-root"),
     dbRoot: requireArgument(args, "db-root"),
-    appSha: args["app-sha"],
-    dbSha: args["db-sha"],
+    appSha: requireValue(args, "app-sha"),
+    dbSha: requireValue(args, "db-sha"),
     outDir: requireArgument(args, "out-dir"),
     deployedDbRoot: args["deployed-db-root"] ? path.resolve(args["deployed-db-root"]) : undefined,
     deployedDbSha: args["deployed-db-sha"],
