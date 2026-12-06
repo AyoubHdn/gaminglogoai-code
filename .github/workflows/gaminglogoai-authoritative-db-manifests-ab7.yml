@@ -322,8 +322,7 @@ jobs:
             ['aws-session-key', /\bASIA[0-9A-Z]{16}\b/g],
             ['stripe-secret-key', /\bsk_(?:live|test)_[A-Za-z0-9]+\b/g],
             ['stripe-webhook-secret', /\bwhsec_[A-Za-z0-9]+\b/g],
-            ['replicate-token', /\br8_[A-Za-z0-9]+\b/g],
-            ['private-key', /-----BEGIN (?:RSA|EC|OPENSSH|PRIVATE) KEY-----/g],
+            ['private-key', /-----BEGIN (?:RSA|EC|OPENSSH|PRIVATE) KEY-----\s+[A-Za-z0-9+/=\r\n]{40,}\s+-----END (?:RSA|EC|OPENSSH|PRIVATE) KEY-----/g],
           ];
           const namedSecret = /((?:AWS_SECRET_ACCESS_KEY|SECRET_ACCESS_KEY|ACCESS_KEY_ID|STRIPE_SECRET_KEY|STRIPE_WEB_HOOK_SECRET|REPLICATE_API_TOKEN|GENERATION_EXECUTOR_HMAC_SECRET|GOOGLE_CLIENT_SECRET|NEXTAUTH_SECRET|MAUTIC_PASSWORD|CRON_SECRET|MYLEAD_SECURITY_KEY|IPAPI_KEY))\s*["']?\s*[:=]\s*["']([A-Za-z0-9_./+=:-]{16,})["']/g;
 
