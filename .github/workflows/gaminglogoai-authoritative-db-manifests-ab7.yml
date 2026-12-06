@@ -161,7 +161,8 @@ jobs:
 
       - name: Focused manifest and migration tests
         run: |
-          node --test scripts/test-authoritative-db-operation-manifests.mjs
+          DEPLOYED_DB_SOURCE_ROOT=.ci-deployed-db \
+            node --test scripts/test-authoritative-db-operation-manifests.mjs
           node --experimental-strip-types --experimental-loader ./scripts/resolve-src-alias-loader.mjs --test --test-concurrency=1 src/server/__tests__/dbService.test.ts src/server/__tests__/dbService.remote.test.ts workers/db/src/index.test.ts workers/db/src/remote.integration.test.ts
 
       - name: Focused lint
