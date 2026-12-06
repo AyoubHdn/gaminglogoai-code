@@ -103,7 +103,7 @@ function findTypeAlias(sourceFile, name) {
 /** @param {TsSourceFile} sourceFile @param {string} name @returns {string[]} */
 function stringUnion(sourceFile, name) {
   const alias = findTypeAlias(sourceFile, name);
-  const members = alias.type.kind === ts.SyntaxKind.UnionType
+  const members = ts.isUnionTypeNode(alias.type)
     ? alias.type.types
     : [alias.type];
   const values = members.map(literalText);
