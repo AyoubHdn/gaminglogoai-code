@@ -248,7 +248,7 @@ async function readRegistries(appRoot, dbRoot, appSha, dbSha, deployedDbRoot, de
   };
   assertDisjointRegistryParts(appParts);
   assertDisjointRegistryParts(dbParts);
-  const deployedParts = deployedInputs
+  const deployedParts = deployedInputs && deployedIndexInput && deployedAuthInput
     ? {
         "workers/db.ReadOperation": uniqueSorted(stringUnion(deployedIndexInput.sourceFile, "ReadOperation"), "deployed ReadOperation"),
         "workers/db.AuthOperation": uniqueSorted(stringUnion(deployedAuthInput.sourceFile, "AuthOperation"), "deployed AuthOperation"),
