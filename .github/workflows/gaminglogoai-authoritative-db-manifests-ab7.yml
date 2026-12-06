@@ -96,6 +96,10 @@ jobs:
         working-directory: workers/db
         run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund
 
+      - name: Install executor dependencies
+        working-directory: workers/generation-executor
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
       - name: Materialize exact source evidence trees
         shell: bash
         run: |
@@ -144,8 +148,16 @@ jobs:
 
       - name: Application and DB Worker typechecks
         run: |
-          npx tsc --noEmit --allowImportingTsExtensions
+          cat > .ci-application-tsconfig.json <<'JSON'
+          {
+            "extends": "./tsconfig.json",
+            "include": ["next-env.d.ts", "src/**/*.ts", "src/**/*.tsx", "types/**/*.d.ts"],
+            "exclude": ["node_modules", "workers/db"]
+          }
+          JSON
+          npx tsc -p .ci-application-tsconfig.json --noEmit --allowImportingTsExtensions
           npx tsc -p workers/db/tsconfig.json --noEmit
+          rm -f .ci-application-tsconfig.json
 
       - name: Focused manifest and migration tests
         run: |
@@ -269,3 +281,4 @@ jobs:
             .ci-candidates/lambda/build-provenance.json
             .ci-candidates/lambda/candidate-manifest.json
           if-no-files-found: error
+
