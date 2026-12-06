@@ -303,8 +303,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if grep -RIn --binary-files=without-match -E 'fixture-generation-hmac|fixture-replicate-token|fixture-google-secret|fixture-stripe-secret|AWS_SECRET_ACCESS_KEY' .ci-candidates; then
-            echo 'candidate credential scan failed'
+          forbidden_patterns="fixture-generation-hmac|fixture-replicate-token|fixture-google-secret|fixture-stripe-secret|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|sk_(live|test)_[A-Za-z0-9]+|whsec_[A-Za-z0-9]+|r8_[A-Za-z0-9]+|-----BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY-----|(AWS_SECRET_ACCESS_KEY|STRIPE_SECRET_KEY|REPLICATE_API_TOKEN|GENERATION_EXECUTOR_HMAC_SECRET|GOOGLE_CLIENT_SECRET|NEXTAUTH_SECRET)[\"'[:space:]]*[:=][\"'[:space:]]*[A-Za-z0-9_./+=:-]{16,}"
+          credential_matches=$(grep -RIl --binary-files=without-match -E "$forbidden_patterns" .ci-candidates || true)
+          if [ -n "$credential_matches" ]; then
+            echo 'candidate credential scan failed in:'
+            echo "$credential_matches"
             exit 1
           fi
           sha256sum .ci-candidates/*-candidate.zip .ci-manifests/*.json
