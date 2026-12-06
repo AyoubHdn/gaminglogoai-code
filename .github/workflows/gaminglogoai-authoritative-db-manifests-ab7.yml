@@ -313,10 +313,14 @@ jobs:
             'fixture-mautic-password', 'fixture-cron', 'fixture-mylead',
             'fixture-ipapi',
           ]);
-          const shapedSecrets = [
-            /\bAKIA[0-9A-Z]{16}\b/, /\bASIA[0-9A-Z]{16}\b/,
-            /\bsk_(?:live|test)_[A-Za-z0-9]+\b/, /\bwhsec_[A-Za-z0-9]+\b/,
-            /\br8_[A-Za-z0-9]+\b/, /-----BEGIN (?:RSA|EC|OPENSSH|PRIVATE) KEY-----/,
+          const allowedShapedSecrets = new Set([
+            'sk_test_ci', 'sk_test_fixture', 'sk_test_offline',
+            'whsec_ci', 'whsec_fixture', 'whsec_test_offline_only', 'whsec_wrong',
+          ]);
+          const shapedSecretPatterns = [
+            /\bAKIA[0-9A-Z]{16}\b/g, /\bASIA[0-9A-Z]{16}\b/g,
+            /\bsk_(?:live|test)_[A-Za-z0-9]+\b/g, /\bwhsec_[A-Za-z0-9]+\b/g,
+            /\br8_[A-Za-z0-9]+\b/g, /-----BEGIN (?:RSA|EC|OPENSSH|PRIVATE) KEY-----/g,
           ];
           const namedSecret = /(?:AWS_SECRET_ACCESS_KEY|SECRET_ACCESS_KEY|ACCESS_KEY_ID|STRIPE_SECRET_KEY|STRIPE_WEB_HOOK_SECRET|REPLICATE_API_TOKEN|GENERATION_EXECUTOR_HMAC_SECRET|GOOGLE_CLIENT_SECRET|NEXTAUTH_SECRET|MAUTIC_PASSWORD|CRON_SECRET|MYLEAD_SECURITY_KEY|IPAPI_KEY)\s*["']?\s*[:=]\s*["']?([A-Za-z0-9_./+=:-]{16,})/g;
 
@@ -333,7 +337,19 @@ jobs:
           const violations = [];
           for (const file of await walk('.ci-candidates')) {
             const text = await readFile(file, 'utf8');
-            if (shapedSecrets.some((pattern) => pattern.test(text))) {
+            let shapedViolation = false;
+            for (const pattern of shapedSecretPatterns) {
+              pattern.lastIndex = 0;
+              let shapedMatch;
+              while ((shapedMatch = pattern.exec(text)) !== null) {
+                if (!allowedShapedSecrets.has(shapedMatch[0])) {
+                  shapedViolation = true;
+                  break;
+                }
+              }
+              if (shapedViolation) break;
+            }
+            if (shapedViolation) {
               violations.push(file);
               continue;
             }
