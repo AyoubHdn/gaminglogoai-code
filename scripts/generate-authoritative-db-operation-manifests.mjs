@@ -35,10 +35,10 @@ function parseArgs(argv) {
   const result = {};
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index];
-    if (!value.startsWith("--")) throw new Error(`Unexpected argument: ${value}`);
+    if (typeof value !== "string" || !value.startsWith("--")) throw new Error(`Unexpected argument: ${value}`);
     const key = value.slice(2);
     const next = argv[index + 1];
-    if (!next || next.startsWith("--")) throw new Error(`Missing value for --${key}`);
+    if (typeof next !== "string" || next.startsWith("--")) throw new Error(`Missing value for --${key}`);
     result[key] = next;
     index += 1;
   }
