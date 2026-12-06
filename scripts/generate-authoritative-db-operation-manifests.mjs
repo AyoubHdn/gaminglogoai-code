@@ -340,7 +340,7 @@ export async function generateManifests(options) {
     : undefined;
   const activeRootManifest = activeRoot
     ? manifest({
-        sourceSha: options.activeRootSha,
+        sourceSha: options.activeRootSha ?? (() => { throw new Error("Missing active root source SHA"); })(),
         kind: "root-db-service-client",
         registry: Object.keys(activeRoot.parts).join(";"),
         operations: activeRoot.operations,
