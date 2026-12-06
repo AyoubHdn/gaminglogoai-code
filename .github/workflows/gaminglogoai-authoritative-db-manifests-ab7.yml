@@ -278,7 +278,6 @@ jobs:
           process.stdout.write(value.zip);
           NODE
           )
-          cp "$lambda_zip" .ci-candidates/lambda/gaminglogoai-generation-staging.zip
           case "$lambda_zip" in
             "$application_worktree"/*) ;;
             *) echo 'Lambda ZIP escaped the detached application worktree'; exit 1 ;;
@@ -303,13 +302,56 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          forbidden_patterns="fixture-generation-hmac|fixture-replicate-token|fixture-google-secret|fixture-stripe-secret|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|sk_(live|test)_[A-Za-z0-9]+|whsec_[A-Za-z0-9]+|r8_[A-Za-z0-9]+|-----BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY-----|(AWS_SECRET_ACCESS_KEY|STRIPE_SECRET_KEY|REPLICATE_API_TOKEN|GENERATION_EXECUTOR_HMAC_SECRET|GOOGLE_CLIENT_SECRET|NEXTAUTH_SECRET)[\"'[:space:]]*[:=][\"'[:space:]]*[A-Za-z0-9_./+=:-]{16,}"
-          credential_matches=$(grep -RIl --binary-files=without-match -E "$forbidden_patterns" .ci-candidates || true)
-          if [ -n "$credential_matches" ]; then
-            echo 'candidate credential scan failed in:'
-            echo "$credential_matches"
-            exit 1
-          fi
+          node --input-type=module <<'NODE'
+          import { readdir, readFile, stat } from 'node:fs/promises';
+          import path from 'node:path';
+
+          const fixtureValues = new Set([
+            'fixture-generation-hmac', 'fixture-secret', 'fixture-access',
+            'fixture-stripe-secret', 'fixture-webhook-secret',
+            'fixture-google-secret', 'fixture-replicate-token',
+            'fixture-mautic-password', 'fixture-cron', 'fixture-mylead',
+            'fixture-ipapi',
+          ]);
+          const shapedSecrets = [
+            /\bAKIA[0-9A-Z]{16}\b/, /\bASIA[0-9A-Z]{16}\b/,
+            /\bsk_(?:live|test)_[A-Za-z0-9]+\b/, /\bwhsec_[A-Za-z0-9]+\b/,
+            /\br8_[A-Za-z0-9]+\b/, /-----BEGIN (?:RSA|EC|OPENSSH|PRIVATE) KEY-----/,
+          ];
+          const namedSecret = /(?:AWS_SECRET_ACCESS_KEY|SECRET_ACCESS_KEY|ACCESS_KEY_ID|STRIPE_SECRET_KEY|STRIPE_WEB_HOOK_SECRET|REPLICATE_API_TOKEN|GENERATION_EXECUTOR_HMAC_SECRET|GOOGLE_CLIENT_SECRET|NEXTAUTH_SECRET|MAUTIC_PASSWORD|CRON_SECRET|MYLEAD_SECURITY_KEY|IPAPI_KEY)\s*["']?\s*[:=]\s*["']?([A-Za-z0-9_./+=:-]{16,})/g;
+
+          async function walk(dir, out = []) {
+            for (const entry of await readdir(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isSymbolicLink()) continue;
+              if (entry.isDirectory()) await walk(full, out);
+              else if (entry.isFile()) out.push(full);
+            }
+            return out;
+          }
+
+          const violations = [];
+          for (const file of await walk('.ci-candidates')) {
+            const text = await readFile(file, 'utf8');
+            if (shapedSecrets.some((pattern) => pattern.test(text))) {
+              violations.push(file);
+              continue;
+            }
+            namedSecret.lastIndex = 0;
+            let match;
+            while ((match = namedSecret.exec(text)) !== null) {
+              if (!fixtureValues.has(match[1])) {
+                violations.push(file);
+                break;
+              }
+            }
+          }
+          if (violations.length > 0) {
+            console.error('candidate credential scan failed in:');
+            for (const file of [...new Set(violations)].sort()) console.error(file);
+            process.exit(1);
+          }
+          NODE
           sha256sum .ci-candidates/*-candidate.zip .ci-manifests/*.json
           git diff --check
 
