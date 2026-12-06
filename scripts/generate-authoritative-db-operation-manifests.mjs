@@ -191,6 +191,21 @@ function manifest({ sourceSha, kind, registry, operations, authenticationOperati
   };
 }
 
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** @param {unknown} value @returns {value is string[]} */
+function isStringArray(value) {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/** @param {unknown} value @returns {value is Record<string, string>} */
+function isStringRecord(value) {
+  return isRecord(value) && Object.values(value).every((item) => typeof item === "string");
+}
+
 /** @param {string} outputDir @param {string} name @param {OperationManifest} value @returns {Promise<string>} */
 async function writeManifest(outputDir, name, value) {
   const target = path.join(outputDir, name);
@@ -294,13 +309,14 @@ async function readRegistries(appRoot, dbRoot, appSha, dbSha, deployedDbRoot, de
 
 /** @param {unknown} value @param {string} label @returns {asserts value is OperationManifest} */
 function assertManifest(value, label) {
-  if (!value || value.schemaVersion !== 1 || value.manifestVersion !== 1) throw new Error(`${label}: schema version`);
+  if (!isRecord(value) || value.schemaVersion !== 1 || value.manifestVersion !== 1) throw new Error(`${label}: schema version`);
   if (typeof value.sourceSha !== "string" || !/^[0-9a-f]{40}$/.test(value.sourceSha)) throw new Error(`${label}: source SHA`);
-  if (!Array.isArray(value.operations) || value.operations.length === 0) throw new Error(`${label}: operations`);
-  if (value.operations.some((name, index, list) => !EXACT_PROCEDURE.test(name) || list.indexOf(name) !== index)) throw new Error(`${label}: malformed or duplicate operation`);
-  if (JSON.stringify(value.operations) !== JSON.stringify([...value.operations].sort())) throw new Error(`${label}: operations not sorted`);
-  if (!Array.isArray(value.authenticationOperations) || value.authenticationOperations.some((name) => !value.operations.includes(name))) throw new Error(`${label}: authentication operations`);
-  if (!value.sourceInputHashes || typeof value.sourceInputHashes !== "object" || Array.isArray(value.sourceInputHashes)) throw new Error(`${label}: source input hashes`);
+  if (!isStringArray(value.operations) || value.operations.length === 0) throw new Error(`${label}: operations`);
+  const operations = value.operations;
+  if (operations.some((name, index, list) => !EXACT_PROCEDURE.test(name) || list.indexOf(name) !== index)) throw new Error(`${label}: malformed or duplicate operation`);
+  if (JSON.stringify(operations) !== JSON.stringify([...operations].sort())) throw new Error(`${label}: operations not sorted`);
+  if (!isStringArray(value.authenticationOperations) || value.authenticationOperations.some((name) => !operations.includes(name))) throw new Error(`${label}: authentication operations`);
+  if (!isStringRecord(value.sourceInputHashes)) throw new Error(`${label}: source input hashes`);
 }
 
 /** @param {ManifestOptions} options @returns {Promise<ManifestResult>} */
