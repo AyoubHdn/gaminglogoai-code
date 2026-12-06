@@ -20,6 +20,7 @@ const EXACT_PROCEDURE = /^(?:user|icons|auth|generation)\.[A-Za-z][A-Za-z0-9]*$/
  * @typedef {import("typescript").FunctionDeclaration} TsFunctionDeclaration
  * @typedef {{relativePath: string, bytes: Buffer, text: string, sourceFile: TsSourceFile}} SourceInput
  * @typedef {Record<string, string>} CliArguments
+ * @typedef {[string, string]} StringPair
  * @typedef {Record<string, string[]>} OperationRegistries
  * @typedef {"root-db-service-client" | "db-worker"} ManifestKind
  * @typedef {{schemaVersion: 1, manifestVersion: 1, sourceSha: string, kind: ManifestKind, registry: string, operations: string[], authenticationOperations: string[], sourceInputHashes: Record<string, string>}} OperationManifest
@@ -173,6 +174,11 @@ function assertDisjointRegistryParts(parts) {
 
 /** @param {{sourceSha: string, kind: ManifestKind, registry: string, operations: string[], authenticationOperations: string[], inputs: SourceInput[]}} value @returns {OperationManifest} */
 function manifest({ sourceSha, kind, registry, operations, authenticationOperations, inputs }) {
+  /** @type {StringPair[]} */
+  const sourceInputHashEntries = [];
+  for (const input of inputs) {
+    sourceInputHashEntries.push([input.relativePath.replaceAll("\\", "/"), sha256(input.bytes)]);
+  }
   return {
     schemaVersion: 1,
     manifestVersion: 1,
@@ -181,9 +187,7 @@ function manifest({ sourceSha, kind, registry, operations, authenticationOperati
     registry,
     operations: uniqueSorted(operations, kind),
     authenticationOperations: uniqueSorted(authenticationOperations, `${kind}.authenticationOperations`),
-    sourceInputHashes: Object.fromEntries(
-      inputs.map((input) => [input.relativePath.replaceAll("\\", "/"), sha256(input.bytes)]).sort(([a], [b]) => a.localeCompare(b)),
-    ),
+    sourceInputHashes: Object.fromEntries(sourceInputHashEntries.sort(([a], [b]) => a.localeCompare(b))),
   };
 }
 
