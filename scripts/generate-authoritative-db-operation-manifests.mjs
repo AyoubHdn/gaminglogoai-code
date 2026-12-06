@@ -107,8 +107,13 @@ function stringUnion(sourceFile, name) {
     ? alias.type.types
     : [alias.type];
   const values = members.map(literalText);
-  if (values.some((value) => !value)) throw new Error(`Registry ${name} is not a string-literal union`);
-  return values.filter((value) => typeof value === "string");
+  /** @type {string[]} */
+  const stringValues = [];
+  for (const value of values) {
+    if (typeof value !== "string" || !value) throw new Error(`Registry ${name} is not a string-literal union`);
+    stringValues.push(value);
+  }
+  return stringValues;
 }
 
 /** @param {TsSourceFile} sourceFile @param {string} name @returns {TsFunctionDeclaration} */
