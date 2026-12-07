@@ -561,6 +561,10 @@ jobs:
             fi
             if ! kill -0 "$runtime_pid" 2>/dev/null; then
               echo 'DB candidate local runtime exited before HTTP readiness'
+              if [ -f "$runtime_log" ]; then
+                echo 'Sanitized local runtime diagnostics:'
+                tail -n 80 "$runtime_log" | sed -E 's/(token|secret|password|authorization|cookie|credential)[^[:space:]]*/\1=<redacted>/Ig'
+              fi
               exit 1
             fi
             sleep 1
