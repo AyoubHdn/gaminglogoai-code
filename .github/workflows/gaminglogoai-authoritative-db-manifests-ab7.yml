@@ -550,12 +550,20 @@ jobs:
           for(const specifier of relativeImports){const candidate=path.resolve(path.dirname(entry),specifier);const candidates=[candidate,`${candidate}.js`,`${candidate}.mjs`,`${candidate}.json`,path.join(candidate,'index.js')];if(!candidates.some((value)=>value===entry||Object.keys(manifest).some((name)=>path.resolve(root,name)===value))) throw new Error(`relative import escapes packaged files: ${specifier}`);}
           NODE
           npx wrangler@4.148.0 deploy --dry-run --no-bundle --config "$extracted/wrangler.jsonc"
+          local_config="$extracted/.local-wrangler.jsonc"
+          EXTRACTED_DB_ROOT="$extracted" LOCAL_CONFIG="$local_config" node --input-type=module <<'NODE'
+          import { readFile, writeFile } from 'node:fs/promises';
+          const config=JSON.parse(await readFile(`${process.env.EXTRACTED_DB_ROOT}/wrangler.jsonc`,'utf8'));
+          if(config.compatibility_date!=='2026-11-12') throw new Error('deployment compatibility date guard failed');
+          config.compatibility_date='2026-10-13';
+          await writeFile(process.env.LOCAL_CONFIG,`${JSON.stringify(config,null,2)}\n`,'utf8');
+          NODE
           local_hyperdrive_url="$DATABASE_URL"
           case "$local_hyperdrive_url" in
             postgresql://ci_user:ci_password@127.0.0.1:5432/gaminglogoai_ci) ;;
             *) echo 'local Hyperdrive runtime target guard failed'; exit 1 ;;
           esac
-          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="$local_hyperdrive_url" setsid npx wrangler@4.148.0 dev --local --no-bundle --config "$extracted/wrangler.jsonc" --ip 127.0.0.1 --port "$port" >"$runtime_log" 2>&1 &
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="$local_hyperdrive_url" setsid npx wrangler@4.148.0 dev --local --no-bundle --config "$local_config" --ip 127.0.0.1 --port "$port" >"$runtime_log" 2>&1 &
           runtime_pid=$!
           http_code=""
           for attempt in $(seq 1 30); do
