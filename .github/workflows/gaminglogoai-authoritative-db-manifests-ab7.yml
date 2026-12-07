@@ -189,9 +189,23 @@ jobs:
           npx opennextjs-cloudflare build
 
       - name: Root and DB Worker dry-runs
+        shell: bash
         run: |
+          set -euo pipefail
           npx wrangler@4.148.0 deploy --dry-run --config wrangler.gaminglogoai-executor-staging.jsonc --outdir .ci-root-runtime
-          npx wrangler@4.148.0 deploy --dry-run --config workers/db/wrangler.jsonc --outdir .ci-db-runtime
+          db_runtime_outdir="$GITHUB_WORKSPACE/.ci-db-runtime-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          rm -rf -- "$db_runtime_outdir"
+          mkdir -p -- "$db_runtime_outdir"
+          npx wrangler@4.148.0 deploy --dry-run --config workers/db/wrangler.jsonc --outdir "$db_runtime_outdir"
+          test -d "$db_runtime_outdir"
+          mapfile -t db_entrypoints < <(find "$db_runtime_outdir" -type f -name 'index.js' -print)
+          test "${#db_entrypoints[@]}" -eq 1
+          test -s "${db_entrypoints[0]}"
+          test "$(find "$db_runtime_outdir" -type f | wc -l)" -gt 0
+          if find "$db_runtime_outdir" -type f -name 'README.md' -print | grep -q . && [ "$(find "$db_runtime_outdir" -type f ! -name 'README.md' | wc -l)" -eq 0 ]; then
+            echo 'DB Worker dry-run output contains only README.md'
+            exit 1
+          fi
 
       - name: Build four isolated candidate packages
         shell: bash
@@ -227,8 +241,6 @@ jobs:
           cp -a .open-next .ci-candidates/root/open-next
           cp wrangler.gaminglogoai-executor-staging.jsonc .ci-candidates/root/wrangler.jsonc
           cp "$reviewed_manifest_dir/future-root/future-root-required-operations.json" .ci-candidates/root/
-          cp -a .ci-db-runtime .ci-candidates/db/bundle
-          cp workers/db/wrangler.jsonc .ci-candidates/db/wrangler.jsonc
           cp "$reviewed_manifest_dir/db-candidate/db-candidate-provided-operations.json" .ci-candidates/db/
           cp workers/generation-executor-gateway/src/index.ts .ci-candidates/gateway/index.ts
           cp workers/db/wrangler.jsonc .ci-candidates/db/worker-wrangler-source.jsonc
@@ -248,6 +260,41 @@ jobs:
           }
           JSON
           npx wrangler@4.148.0 deploy --dry-run --config .ci-candidates/gateway/wrangler.jsonc --outdir bundle
+          db_runtime_outdir="$GITHUB_WORKSPACE/.ci-db-runtime-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test -d "$db_runtime_outdir"
+          mapfile -t db_entrypoints < <(find "$db_runtime_outdir" -type f -name 'index.js' -print)
+          test "${#db_entrypoints[@]}" -eq 1
+          test -s "${db_entrypoints[0]}"
+          if find "$db_runtime_outdir" -type f -name 'README.md' -print | grep -q . && [ "$(find "$db_runtime_outdir" -type f ! -name 'README.md' | wc -l)" -eq 0 ]; then
+            echo 'DB Worker dry-run output contains only README.md'
+            exit 1
+          fi
+          mkdir -p .ci-candidates/db/bundle
+          cp -a "$db_runtime_outdir"/. .ci-candidates/db/bundle/
+          node --input-type=module <<'NODE'
+          import { readFile, writeFile } from 'node:fs/promises';
+          const source = JSON.parse(await readFile('workers/db/wrangler.jsonc', 'utf8'));
+          if (source.account_id !== '29d5671996cfe92470361986eda7b679' || source.name !== 'gaminglogoai-db-staging' || source.compatibility_date !== '2026-11-12' || JSON.stringify(source.compatibility_flags) !== JSON.stringify(['nodejs_compat']) || source.workers_dev !== false || source.preview_urls !== false || source.vars?.GENERATION_OUTPUT_PREFIX !== 'generation-staging/' || source.hyperdrive?.length !== 1 || source.hyperdrive[0].binding !== 'HYPERDRIVE' || source.hyperdrive[0].id !== '207b5736cff94597b679eafb1478be35') throw new Error('DB Worker source configuration guard failed');
+          const deployment = {
+            account_id: source.account_id,
+            name: source.name,
+            main: 'bundle/index.js',
+            compatibility_date: source.compatibility_date,
+            compatibility_flags: source.compatibility_flags,
+            workers_dev: source.workers_dev,
+            preview_urls: source.preview_urls,
+            vars: source.vars,
+            hyperdrive: source.hyperdrive,
+          };
+          await writeFile('.ci-candidates/db/wrangler.jsonc', `${JSON.stringify(deployment, null, 2)}\n`, 'utf8');
+          NODE
+          test -s .ci-candidates/db/bundle/index.js
+          test "$(node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          const config = JSON.parse(await readFile('.ci-candidates/db/wrangler.jsonc', 'utf8'));
+          process.stdout.write(config.main);
+          NODE
+          )" = 'bundle/index.js'
           application_worktree="$GITHUB_WORKSPACE/.ci-application-source"
           lambda_build_pid=""
           remove_application_worktree() {
@@ -329,7 +376,9 @@ jobs:
             const root=path.join('.ci-candidates',dir);
             const operationManifest=manifestName?JSON.parse(await readFile(path.join(root,manifestName),'utf8')):null;
             const operationManifestSha256=manifestName?await sha(path.join(root,manifestName)):null;
-            const candidateProvenance={schemaVersion:1,candidate:key,applicationSha:process.env.APP_SHA,workflowSha:process.env.GITHUB_SHA,ciRunId:process.env.GITHUB_RUN_ID,deployable:true,fixtureOnly:false,liveResourceChanges:false,cloudExecution:'UNVERIFIED',operationManifest,operationManifestSha256};
+            const compiledEntrypoint=key==='db'?'bundle/index.js':null;
+            const compiledEntrypointPath=compiledEntrypoint?path.join(root,compiledEntrypoint):null;
+            const candidateProvenance={schemaVersion:1,candidate:key,applicationSha:process.env.APP_SHA,workflowSha:process.env.GITHUB_SHA,ciRunId:process.env.GITHUB_RUN_ID,deployable:true,fixtureOnly:false,liveResourceChanges:false,cloudExecution:'UNVERIFIED',compiledEntrypoint,compiledEntrypointBytes:compiledEntrypointPath?(await stat(compiledEntrypointPath)).size:null,compiledEntrypointSha256:compiledEntrypointPath?await sha(compiledEntrypointPath):null,operationManifest,operationManifestSha256};
             await writeFile(path.join(root,'candidate-provenance.json'),JSON.stringify(candidateProvenance,null,2)+'\n');
             const files=await walk(root);
             const manifest={};
@@ -348,7 +397,7 @@ jobs:
           node --input-type=module <<'NODE'
           import { createHash } from 'node:crypto';
           import { execFileSync } from 'node:child_process';
-          import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+          import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
           import os from 'node:os';
           import path from 'node:path';
 
@@ -393,6 +442,10 @@ jobs:
             for(const file of files){if(file.rel==='candidate-manifest.json')continue;const record=manifest[file.rel];if(!record||record.bytes!==(await stat(file.full)).size||record.sha256!==await sha(file.full))throw new Error(`${key}: file integrity mismatch: ${file.rel}`);}
             const provenance=JSON.parse(await readFile(path.join(root,'candidate-provenance.json'),'utf8'));
             if(provenance.candidate!==key||provenance.applicationSha!==expectedApplicationSha||provenance.workflowSha!==expectedWorkflowSha||provenance.deployable!==true||provenance.fixtureOnly!==false||provenance.liveResourceChanges!==false||provenance.cloudExecution!=='UNVERIFIED')throw new Error(`${key}: provenance identity/classification mismatch`);
+            if(key==='db'){
+              const config=JSON.parse(await readFile(path.join(root,'wrangler.jsonc'),'utf8'));
+              if(config.main!=='bundle/index.js'||!Object.hasOwn(manifest,'bundle/index.js')||provenance.compiledEntrypoint!=='bundle/index.js'||provenance.compiledEntrypointBytes!==manifest['bundle/index.js'].bytes||provenance.compiledEntrypointSha256!==manifest['bundle/index.js'].sha256)throw new Error('db: compiled entrypoint provenance mismatch');
+            }
             return {manifest,provenance};
           };
           const verifyArchive=async(key)=>{
@@ -412,6 +465,28 @@ jobs:
           };
           for(const key of ['root','db','gateway','lambda']){await verifyArchive(key);console.log(`${key}: PASS`);}
 
+          const verifyDbShape=async(root)=>{
+            const config=JSON.parse(await readFile(path.join(root,'wrangler.jsonc'),'utf8'));
+            if(config.main!=='bundle/index.js')throw new Error('DB deployment main is not bundle/index.js');
+            const entry=path.resolve(root,config.main);const base=path.resolve(root)+path.sep;
+            if(!entry.startsWith(base))throw new Error('DB entrypoint escapes candidate root');
+            const entryStat=await stat(entry);if(!entryStat.isFile()||entryStat.size===0)throw new Error('DB entrypoint missing or empty');
+            const all=await walk(root);const indexFiles=all.filter((file)=>file.rel.endsWith('/index.js')||file.rel==='index.js');if(indexFiles.length!==1||indexFiles[0].rel!=='bundle/index.js')throw new Error('DB candidate has nested or duplicate compiled entrypoints');
+            const manifest=JSON.parse(await readFile(path.join(root,'candidate-manifest.json'),'utf8'));const listed=Object.keys(manifest).sort();const actual=all.map((file)=>file.rel).sort();if(JSON.stringify([...listed,'candidate-manifest.json'].sort())!==JSON.stringify(actual))throw new Error('DB candidate file set mismatch');
+          };
+          const dbFixture=await mkdtemp(path.join(os.tmpdir(),'gla-db-shape-fixture-'));
+          await cp(path.join('.ci-candidates','db'),dbFixture,{recursive:true,verbatimSymlinks:true});
+          const expectDbReject=async(label,mutate)=>{const fixture=await mkdtemp(path.join(os.tmpdir(),`gla-db-${label.replace(/[^a-z0-9-]/gi,'-')}-`));try{await cp(dbFixture,fixture,{recursive:true,verbatimSymlinks:true});await mutate(fixture);try{await verifyDbShape(fixture);throw new Error(`${label}: accepted invalid DB candidate`);}catch(error){if(String(error.message).includes('accepted invalid DB candidate'))throw error;console.log(`${label}: PASS`);}}finally{await rm(fixture,{recursive:true,force:true});}};
+          await expectDbReject('README-only bundle',async(root)=>{await rm(path.join(root,'bundle','index.js'));await writeFile(path.join(root,'bundle','README.md'),'README\n');});
+          await expectDbReject('missing entrypoint',async(root)=>await rm(path.join(root,'bundle','index.js')));
+          await expectDbReject('zero-byte entrypoint',async(root)=>await writeFile(path.join(root,'bundle','index.js'),''));
+          await expectDbReject('source main without source',async(root)=>await writeFile(path.join(root,'wrangler.jsonc'),JSON.stringify({main:'src/index.ts'})));
+          await expectDbReject('duplicated nested output',async(root)=>{await mkdir(path.join(root,'bundle','nested'),{recursive:true});await cp(path.join(root,'bundle','index.js'),path.join(root,'bundle','nested','index.js'));});
+          await expectDbReject('stale output',async(root)=>{await mkdir(path.join(root,'.ci-db-runtime-stale'),{recursive:true});await writeFile(path.join(root,'.ci-db-runtime-stale','index.js'),'stale\n');});
+          await expectDbReject('entrypoint outside candidate',async(root)=>await writeFile(path.join(root,'wrangler.jsonc'),JSON.stringify({main:'../outside.js'})));
+          await expectDbReject('extra unmanifested file',async(root)=>await writeFile(path.join(root,'extra.txt'),'extra\n'));
+          await rm(dbFixture,{recursive:true,force:true});
+
           const fixture=async()=>{
             const root=await mkdtemp(path.join(os.tmpdir(),'gla-integrity-fixture-'));
             await writeFile(path.join(root,'payload.txt'),'fixture\n');
@@ -426,6 +501,71 @@ jobs:
           await mutateAndVerify('altered file',async(root)=>await writeFile(path.join(root,'payload.txt'),'changed\n'));
           const unsafe=await mkdtemp(path.join(os.tmpdir(),'gla-unsafe-zip-'));try{const zip=path.join(unsafe,'unsafe.zip');const python="import sys,zipfile; zipfile.ZipFile(sys.argv[1],'w').writestr('../unsafe.txt','x')";execFileSync('python3',['-c',python,zip]);await expectReject('unsafe ZIP path',async()=>archiveEntries(zip));}finally{await rm(unsafe,{recursive:true,force:true});}
           NODE
+
+      - name: Validate extracted DB candidate runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          extracted="$GITHUB_WORKSPACE/.ci-db-candidate-extracted-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          runtime_log="$GITHUB_WORKSPACE/.ci-db-runtime-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
+          runtime_pid=""
+          port=$((18000 + GITHUB_RUN_ID % 1000))
+          cleanup_runtime() {
+            if [ -n "$runtime_pid" ] && kill -0 "$runtime_pid" 2>/dev/null; then
+              kill -- "-$runtime_pid" 2>/dev/null || kill "$runtime_pid" 2>/dev/null || true
+              timeout 15s bash -c "while kill -0 $runtime_pid 2>/dev/null; do sleep 0.2; done" || true
+            fi
+            if ss -ltn | awk '{print $4}' | grep -Fq ":$port"; then
+              echo "DB candidate runtime listener remained on $port"
+              return 1
+            fi
+            runtime_pid=""
+            rm -rf -- "$extracted" "$runtime_log"
+          }
+          trap cleanup_runtime EXIT
+          rm -rf -- "$extracted" "$runtime_log"
+          mkdir -p -- "$extracted"
+          if ss -ltn | awk '{print $4}' | grep -Fq ":$port"; then
+            echo "DB candidate runtime port already occupied: $port"
+            exit 1
+          fi
+          unzip -q .ci-candidates/db-candidate.zip -d "$extracted"
+          EXTRACTED_DB_ROOT="$extracted" node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFile, readdir, stat } from 'node:fs/promises';
+          import path from 'node:path';
+          const root=process.env.EXTRACTED_DB_ROOT;
+          const config=JSON.parse(await readFile(path.join(root,'wrangler.jsonc'),'utf8'));
+          if(config.main!=='bundle/index.js'||config.account_id!=='29d5671996cfe92470361986eda7b679'||config.name!=='gaminglogoai-db-staging'||config.compatibility_date!=='2026-11-12'||JSON.stringify(config.compatibility_flags)!==JSON.stringify(['nodejs_compat'])||config.workers_dev!==false||config.preview_urls!==false||config.vars?.GENERATION_OUTPUT_PREFIX!=='generation-staging/'||config.hyperdrive?.[0]?.binding!=='HYPERDRIVE'||config.hyperdrive?.[0]?.id!=='207b5736cff94597b679eafb1478be35') throw new Error('extracted DB deployment configuration mismatch');
+          const entry=path.resolve(root,config.main); const base=path.resolve(root)+path.sep;
+          if(!entry.startsWith(base)) throw new Error('extracted DB entrypoint escapes candidate root');
+          const entryStat=await stat(entry); if(!entryStat.isFile()||entryStat.size===0) throw new Error('extracted DB entrypoint missing or empty');
+          const manifest=JSON.parse(await readFile(path.join(root,'candidate-manifest.json'),'utf8'));
+          const provenance=JSON.parse(await readFile(path.join(root,'candidate-provenance.json'),'utf8'));
+          const entrySha=createHash('sha256').update(await readFile(entry)).digest('hex');
+          if(provenance.deployable!==true||provenance.fixtureOnly!==false||provenance.compiledEntrypoint!=='bundle/index.js'||provenance.compiledEntrypointBytes!==entryStat.size||provenance.compiledEntrypointSha256!==entrySha||manifest['bundle/index.js']?.bytes!==entryStat.size||manifest['bundle/index.js']?.sha256!==entrySha) throw new Error('extracted DB entrypoint provenance mismatch');
+          const source=await readFile(entry,'utf8');
+          const relativeImports=[]; const pattern=/\b(?:require\s*\(\s*|from\s*|import\s*\(\s*)['"]([^'"]+)['"]/g;
+          for(const match of source.matchAll(pattern)){if(match[1].startsWith('.')) relativeImports.push(match[1]);}
+          for(const specifier of relativeImports){const candidate=path.resolve(path.dirname(entry),specifier);const candidates=[candidate,`${candidate}.js`,`${candidate}.mjs`,`${candidate}.json`,path.join(candidate,'index.js')];if(!candidates.some((value)=>value===entry||Object.keys(manifest).some((name)=>path.resolve(root,name)===value))) throw new Error(`relative import escapes packaged files: ${specifier}`);}
+          NODE
+          npx wrangler@4.148.0 deploy --dry-run --no-bundle --config "$extracted/wrangler.jsonc"
+          setsid npx wrangler@4.148.0 dev --local --no-bundle --config "$extracted/wrangler.jsonc" --ip 127.0.0.1 --port "$port" >"$runtime_log" 2>&1 &
+          runtime_pid=$!
+          http_code=""
+          for attempt in $(seq 1 30); do
+            http_code="$(curl --silent --show-error --max-time 2 --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:$port/" || true)"
+            if [[ "$http_code" =~ ^[1-5][0-9][0-9]$ ]]; then
+              echo "DB candidate local runtime HTTP $http_code"
+              break
+            fi
+            if ! kill -0 "$runtime_pid" 2>/dev/null; then
+              echo 'DB candidate local runtime exited before HTTP readiness'
+              exit 1
+            fi
+            sleep 1
+          done
+          [[ "$http_code" =~ ^[1-5][0-9][0-9]$ ]]
 
       - name: Credential scan and candidate provenance
         shell: bash
