@@ -86,10 +86,12 @@ try {
     "icons.getSavedIcons",
   ]);
   const lineEndingResults = await Promise.all(lineEndingRoots.map(generateLineEndingManifest));
-  assert.deepEqual(lineEndingResults[0].future, lineEndingResults[1].future);
-  assert.deepEqual(lineEndingResults[1].future, lineEndingResults[2].future);
-  assert.deepEqual(lineEndingResults[0].candidate, lineEndingResults[1].candidate);
-  assert.deepEqual(lineEndingResults[1].candidate, lineEndingResults[2].candidate);
+  const [crlfResult, lfResult, crResult] = lineEndingResults;
+  if (!crlfResult || !lfResult || !crResult) throw new Error("Missing line-ending manifest result");
+  assert.deepEqual(crlfResult.future, lfResult.future);
+  assert.deepEqual(lfResult.future, crResult.future);
+  assert.deepEqual(crlfResult.candidate, lfResult.candidate);
+  assert.deepEqual(lfResult.candidate, crResult.candidate);
   for (const result of lineEndingResults) await rm(result.output, { recursive: true, force: true });
   process.stdout.write(JSON.stringify({
     status: "PASS",
