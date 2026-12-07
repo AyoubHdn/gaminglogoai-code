@@ -550,7 +550,12 @@ jobs:
           for(const specifier of relativeImports){const candidate=path.resolve(path.dirname(entry),specifier);const candidates=[candidate,`${candidate}.js`,`${candidate}.mjs`,`${candidate}.json`,path.join(candidate,'index.js')];if(!candidates.some((value)=>value===entry||Object.keys(manifest).some((name)=>path.resolve(root,name)===value))) throw new Error(`relative import escapes packaged files: ${specifier}`);}
           NODE
           npx wrangler@4.148.0 deploy --dry-run --no-bundle --config "$extracted/wrangler.jsonc"
-          setsid npx wrangler@4.148.0 dev --local --no-bundle --config "$extracted/wrangler.jsonc" --ip 127.0.0.1 --port "$port" >"$runtime_log" 2>&1 &
+          local_hyperdrive_url="$DATABASE_URL"
+          case "$local_hyperdrive_url" in
+            postgresql://ci_user:ci_password@127.0.0.1:5432/gaminglogoai_ci) ;;
+            *) echo 'local Hyperdrive runtime target guard failed'; exit 1 ;;
+          esac
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="$local_hyperdrive_url" setsid npx wrangler@4.148.0 dev --local --no-bundle --config "$extracted/wrangler.jsonc" --ip 127.0.0.1 --port "$port" >"$runtime_log" 2>&1 &
           runtime_pid=$!
           http_code=""
           for attempt in $(seq 1 30); do
