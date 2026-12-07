@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { generateManifests } from "./generate-authoritative-db-operation-manifests.mjs";
@@ -18,6 +18,51 @@ const deployedDbSha = "d891ed384e4e0e1ab071bde073f7dfcf93034a2d";
 
 const first = await mkdtemp(path.join(os.tmpdir(), "gla-manifest-"));
 const second = await mkdtemp(path.join(os.tmpdir(), "gla-manifest-"));
+const lineEndingRoots = await Promise.all([
+  mkdtemp(path.join(os.tmpdir(), "gla-manifest-crlf-")),
+  mkdtemp(path.join(os.tmpdir(), "gla-manifest-lf-")),
+  mkdtemp(path.join(os.tmpdir(), "gla-manifest-cr-")),
+]);
+const sourceFiles = [
+  "src/server/dbService.ts",
+  "src/server/authDbService.ts",
+  "src/server/generation/dbService.ts",
+  "workers/db/src/index.ts",
+  "workers/db/src/auth.ts",
+];
+/** @type {Map<string, string>} */
+const sourceText = new Map();
+for (const relativePath of sourceFiles) {
+  sourceText.set(relativePath, (await readFile(path.join(appRoot, relativePath), "utf8"))
+    .replace(/\r\n|\r|\n/g, "\n"));
+}
+for (const [index, ending] of ["\r\n", "\n", "\r"].entries()) {
+  for (const relativePath of sourceFiles) {
+    const target = path.join(lineEndingRoots[index], relativePath);
+    const text = sourceText.get(relativePath);
+    if (text === undefined) throw new Error(`Missing fixture source: ${relativePath}`);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, text.replace(/\n/g, ending), "utf8");
+  }
+}
+
+/** @param {string} root @returns {Promise<{future: Buffer, candidate: Buffer, output: string}>} */
+async function generateLineEndingManifest(root) {
+  const output = await mkdtemp(path.join(os.tmpdir(), "gla-manifest-line-endings-"));
+  const result = await generateManifests({
+    appRoot: root,
+    dbRoot: root,
+    appSha,
+    dbSha: candidateDbSha,
+    outDir: output,
+  });
+  return {
+    future: await readFile(result.futurePath),
+    candidate: await readFile(result.candidatePath),
+    output,
+  };
+}
+
 try {
   const a = await generateManifests({ appRoot, dbRoot: appRoot, appSha, dbSha: candidateDbSha, outDir: first });
   const b = await generateManifests({ appRoot, dbRoot: appRoot, appSha, dbSha: candidateDbSha, outDir: second });
@@ -38,9 +83,16 @@ try {
     "icons.getEmoteBases",
     "icons.getSavedIcons",
   ]);
+  const lineEndingResults = await Promise.all(lineEndingRoots.map(generateLineEndingManifest));
+  assert.deepEqual(lineEndingResults[0].future, lineEndingResults[1].future);
+  assert.deepEqual(lineEndingResults[1].future, lineEndingResults[2].future);
+  assert.deepEqual(lineEndingResults[0].candidate, lineEndingResults[1].candidate);
+  assert.deepEqual(lineEndingResults[1].candidate, lineEndingResults[2].candidate);
+  for (const result of lineEndingResults) await rm(result.output, { recursive: true, force: true });
   process.stdout.write(JSON.stringify({
     status: "PASS",
     reproducible: true,
+    lineEndingCanonicalization: "PASS",
     futureOperationCount: a.futureRoot.operations.length,
     candidateOperationCount: a.dbCandidate.operations.length,
     deployedDbOperationCount: deployed.dbCandidate.operations.length,
@@ -50,4 +102,5 @@ try {
 } finally {
   await rm(first, { recursive: true, force: true });
   await rm(second, { recursive: true, force: true });
+  for (const root of lineEndingRoots) await rm(root, { recursive: true, force: true });
 }

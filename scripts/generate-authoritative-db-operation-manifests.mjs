@@ -64,11 +64,31 @@ function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+/**
+ * Decode UTF-8 strictly and make line endings part of the manifest's explicit
+ * cross-platform hashing contract. Canonical CRLF bytes match the reviewed
+ * manifests generated from the Windows source tree.
+ *
+ * @param {Buffer} rawBytes
+ * @param {string} relativePath
+ * @returns {{bytes: Buffer, text: string}}
+ */
+function canonicalSourceBytes(rawBytes, relativePath) {
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(rawBytes);
+  } catch (error) {
+    throw new Error(`Invalid UTF-8 source input: ${relativePath}`, { cause: error });
+  }
+  const canonicalText = text.replace(/\r\n|\r|\n/g, "\n").replace(/\n/g, "\r\n");
+  return { bytes: Buffer.from(canonicalText, "utf8"), text: canonicalText };
+}
+
 /** @param {string} root @param {string} relativePath @returns {Promise<SourceInput>} */
 async function loadSource(root, relativePath) {
   const absolutePath = path.join(root, relativePath);
-  const bytes = await readFile(absolutePath);
-  const text = bytes.toString("utf8");
+  const canonical = canonicalSourceBytes(await readFile(absolutePath), relativePath);
+  const { bytes, text } = canonical;
   const sourceFile = ts.createSourceFile(
     relativePath,
     text,

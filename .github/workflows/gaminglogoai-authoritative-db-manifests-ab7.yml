@@ -209,14 +209,27 @@ jobs:
                 ;;
             esac
           done < <(git diff --name-only "$APP_SHA" "$GITHUB_SHA")
+          reviewed_manifest_dir=docs/migration/authoritative-db-manifests
+          while IFS='|' read -r generated reviewed expected; do
+            test -f "$generated"
+            test -f "$reviewed"
+            cmp --silent "$generated" "$reviewed"
+            actual="$(sha256sum "$generated" | awk '{print toupper($1)}')"
+            test "$actual" = "$expected"
+          done <<MANIFESTS
+          .ci-manifests/future-root-required-operations.json|$reviewed_manifest_dir/future-root/future-root-required-operations.json|2DD4C0E7C6DB45749F9E9F75223667ED9FD9BA406535729327B02E26DC89D489
+          .ci-manifests/db-candidate-provided-operations.json|$reviewed_manifest_dir/db-candidate/db-candidate-provided-operations.json|F52480CF26DDC7B65E38A410D035DE64E5FACB5E13D062287181961D20EDB9DD
+          .ci-manifests/deployed-db-provided-operations.json|$reviewed_manifest_dir/deployed-db/deployed-db-provided-operations.json|69252FC74057789A2B202019886EA975839D4DA1CC75289B266E7FF31C5E5D14
+          .ci-manifests/active-root-required-operations.json|$reviewed_manifest_dir/active-root/active-root-required-operations.json|7464775AFD38C6C8952C32DDAFF693F6E84AC79284E3C167E4E4572E5D298FAE
+          MANIFESTS
           rm -rf .ci-candidates
           mkdir -p .ci-candidates/root .ci-candidates/db .ci-candidates/gateway .ci-candidates/lambda
           cp -a .open-next .ci-candidates/root/open-next
           cp wrangler.gaminglogoai-executor-staging.jsonc .ci-candidates/root/wrangler.jsonc
-          cp .ci-manifests/future-root-required-operations.json .ci-candidates/root/
+          cp "$reviewed_manifest_dir/future-root/future-root-required-operations.json" .ci-candidates/root/
           cp -a .ci-db-runtime .ci-candidates/db/bundle
           cp workers/db/wrangler.jsonc .ci-candidates/db/wrangler.jsonc
-          cp .ci-manifests/db-candidate-provided-operations.json .ci-candidates/db/
+          cp "$reviewed_manifest_dir/db-candidate/db-candidate-provided-operations.json" .ci-candidates/db/
           cp workers/generation-executor-gateway/src/index.ts .ci-candidates/gateway/index.ts
           cp workers/db/wrangler.jsonc .ci-candidates/db/worker-wrangler-source.jsonc
           cat > .ci-candidates/gateway/wrangler.jsonc <<'JSON'
