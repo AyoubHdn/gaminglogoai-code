@@ -38,7 +38,9 @@ for (const relativePath of sourceFiles) {
 }
 for (const [index, ending] of ["\r\n", "\n", "\r"].entries()) {
   for (const relativePath of sourceFiles) {
-    const target = path.join(lineEndingRoots[index], relativePath);
+    const root = lineEndingRoots[index];
+    if (root === undefined) throw new Error(`Missing line-ending fixture root: ${index}`);
+    const target = path.join(root, relativePath);
     const text = sourceText.get(relativePath);
     if (text === undefined) throw new Error(`Missing fixture source: ${relativePath}`);
     await mkdir(path.dirname(target), { recursive: true });
